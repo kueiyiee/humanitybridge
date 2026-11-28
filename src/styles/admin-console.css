@@ -884,3 +884,198 @@
   .hb-admin-console .hb-command-panel,
   .hb-admin-console .hb-analytics-panel { transition: none !important; }
 }
+
+
+/* Mobile-first administrator workspace refinement (visual-only). */
+.hb-admin-console {
+  min-width: 320px;
+  min-height: 100svh;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+.hb-admin-console .hb-console-content {
+  width: 100%;
+  min-width: 0;
+  padding-left: clamp(.875rem, 2.8vw, 2rem);
+  padding-right: clamp(.875rem, 2.8vw, 2rem);
+}
+.hb-admin-console .hb-console-main,
+.hb-admin-console .hb-console-content,
+.hb-admin-console .hb-console-content > *,
+.hb-admin-console .hb-admin-overview,
+.hb-admin-console .hb-admin-overview > * { min-width: 0; }
+.hb-admin-console .hb-console-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  padding-top: env(safe-area-inset-top);
+  background: color-mix(in srgb, var(--hb-admin-panel) 88%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+}
+.hb-admin-console .hb-mobile-nav-trigger,
+.hb-admin-console .hb-mobile-sidebar-close,
+.hb-admin-console .hb-topbar-icon-button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+.hb-admin-console .hb-console-sidebar[role="dialog"] {
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.hb-admin-console .hb-sidebar-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.hb-admin-console .hb-mobile-dock {
+  bottom: calc(.55rem + env(safe-area-inset-bottom));
+  left: max(.55rem, env(safe-area-inset-left));
+  right: max(.55rem, env(safe-area-inset-right));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: .25rem;
+  padding: .38rem;
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--hb-admin-panel) 94%, transparent) !important;
+  box-shadow: 0 18px 55px -26px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 55%) !important;
+}
+.hb-admin-console .hb-mobile-dock button {
+  min-width: 0;
+  min-height: 3.35rem;
+  gap: .22rem;
+  border: 1px solid transparent;
+  border-radius: .9rem;
+  font-size: .64rem;
+  line-height: 1.1;
+  letter-spacing: -.01em;
+  -webkit-tap-highlight-color: transparent;
+}
+.hb-admin-console .hb-mobile-dock button > span:first-child svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  stroke-width: 1.9;
+}
+.hb-admin-console .hb-mobile-dock button.is-active {
+  border-color: color-mix(in srgb, var(--hb-accent) 20%, transparent);
+  background: linear-gradient(145deg, var(--hb-accent-soft), color-mix(in srgb, var(--hb-admin-panel) 70%, transparent));
+}
+.hb-admin-console .hb-admin-hero {
+  gap: 1rem;
+}
+.hb-admin-console .hb-executive-snapshot > div {
+  min-width: 0;
+  padding: .25rem .15rem;
+}
+.hb-admin-console .hb-executive-snapshot > div + div {
+  border-left: 1px solid var(--hb-admin-border);
+  padding-left: .85rem;
+}
+.hb-admin-console .hb-metrics-grid { align-items: stretch; }
+.hb-admin-console .hb-metrics-grid > * { min-width: 0; }
+.hb-admin-console .hb-analytics-panel,
+.hb-admin-console .hb-command-panel { min-width: 0; overflow: hidden; }
+.hb-admin-console .hb-chart-frame {
+  width: 100%;
+  min-width: 0;
+  min-height: 13rem;
+}
+.hb-admin-console .hb-admin-browser {
+  width: 100%;
+  min-width: 0;
+}
+.hb-admin-console .hb-admin-browser :is(table, pre, .overflow-x-auto) {
+  max-width: 100%;
+}
+.hb-admin-console main :is(input, select, textarea) {
+  max-width: 100%;
+  font-size: 16px;
+}
+.hb-admin-console main :is(button, a, summary, [role="button"]) {
+  -webkit-tap-highlight-color: transparent;
+}
+.hb-admin-console main :is(button, a, input, select, textarea, summary):focus-visible,
+.hb-admin-console .hb-mobile-dock button:focus-visible {
+  outline: 3px solid var(--hb-accent-strong) !important;
+  outline-offset: 3px !important;
+}
+.hb-admin-console main :is(button, a) { touch-action: manipulation; }
+@media (max-width: 639px) {
+  .hb-admin-console .hb-console-content {
+    padding-top: .9rem;
+    padding-bottom: calc(6.2rem + env(safe-area-inset-bottom));
+    padding-left: .8rem;
+    padding-right: .8rem;
+  }
+  .hb-admin-console .hb-topbar-inner {
+    min-height: 3.65rem;
+    gap: .35rem;
+    padding-left: .65rem;
+    padding-right: .65rem;
+  }
+  .hb-admin-console .hb-topbar-breadcrumb {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .hb-admin-console .hb-topbar-breadcrumb strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hb-admin-console .hb-topbar-actions { gap: .15rem; }
+  .hb-admin-console .hb-admin-overview { gap: 1rem; }
+  .hb-admin-console .hb-admin-hero {
+    padding: 1.15rem !important;
+    border-radius: 1.25rem !important;
+  }
+  .hb-admin-console .hb-admin-hero h1 { font-size: clamp(1.8rem, 8vw, 2.35rem) !important; line-height: 1.08; }
+  .hb-admin-console .hb-admin-hero p { line-height: 1.55; }
+  .hb-admin-console .hb-executive-snapshot {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .65rem;
+    padding: .8rem;
+  }
+  .hb-admin-console .hb-executive-snapshot > div + div { border-left: 0; padding-left: .15rem; }
+  .hb-admin-console .hb-executive-snapshot > div:nth-child(even) {
+    border-left: 1px solid var(--hb-admin-border);
+    padding-left: .8rem;
+  }
+  .hb-admin-console .hb-executive-snapshot > div:nth-child(n+3) {
+    border-top: 1px solid var(--hb-admin-border);
+    padding-top: .7rem;
+  }
+  .hb-admin-console .hb-executive-snapshot p:last-child {
+    overflow-wrap: anywhere;
+    font-size: clamp(1.15rem, 5vw, 1.55rem);
+  }
+  .hb-admin-console .hb-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .65rem;
+  }
+  .hb-admin-console .hb-metrics-grid .hb-metric-card {
+    min-height: 8.5rem;
+    padding: .8rem !important;
+    border-radius: 1rem !important;
+  }
+  .hb-admin-console .hb-metrics-grid .hb-metric-card :is(p, span) { overflow-wrap: anywhere; }
+  .hb-admin-console .hb-chart-frame { height: 14rem !important; min-height: 14rem; }
+  .hb-admin-console .hb-analytics-panel { padding: 1rem !important; }
+  .hb-admin-console .hb-case-card { padding: .9rem !important; }
+  .hb-admin-console .hb-campaign-table table { min-width: 680px; }
+  .hb-admin-console .hb-mobile-dock { gap: .12rem; }
+}
+@media (max-width: 359px) {
+  .hb-admin-console .hb-mobile-dock { left: .35rem; right: .35rem; padding: .25rem; }
+  .hb-admin-console .hb-mobile-dock button { min-height: 3.15rem; font-size: .58rem; }
+  .hb-admin-console .hb-topbar-actions .hb-topbar-icon-button { min-width: 2.35rem; }
+  .hb-admin-console .hb-metrics-grid { gap: .5rem; }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .hb-admin-console .hb-console-content { padding: 1.25rem 1.1rem 6rem; }
+  .hb-admin-console .hb-mobile-dock { max-width: 34rem; margin-inline: auto; }
+  .hb-admin-console .hb-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb-admin-console .hb-mobile-dock,
+  .hb-admin-console .hb-mobile-dock button,
+  .hb-admin-console .hb-console-topbar { scroll-behavior: auto !important; transition: none !important; }
+}

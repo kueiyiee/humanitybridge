@@ -67,6 +67,8 @@ export function DashboardLayout({
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [mobileNavigationOpen, setMobileNavigationOpen] = React.useState(false);
+  const mobileCloseButtonRef = React.useRef<HTMLButtonElement>(null);
+  const mobileNavTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(getInitialSidebarState);
   const visibleNavItems = navItems.filter((item) => !item.permission || permissions.includes(item.permission));
   const overviewItems = visibleNavItems.filter((item) => item.group === 'Overview');
@@ -91,6 +93,22 @@ export function DashboardLayout({
       // The sidebar remains usable for the current session.
     }
   }, [adminVariant, sidebarCollapsed]);
+
+  React.useEffect(() => {
+    if (!mobileNavigationOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    mobileCloseButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavigationOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+      mobileNavTriggerRef.current?.focus();
+    };
+  }, [mobileNavigationOpen]);
 
   const handleLogout = async () => {
     await logout();
@@ -165,7 +183,7 @@ export function DashboardLayout({
         />
       )}
 
-      <aside className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`}>
+      <aside className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`} role={mobileNavigationOpen ? 'dialog' : undefined} aria-modal={mobileNavigationOpen ? true : undefined}>
         <div className="hb-sidebar-brand">
           <Link to="/" aria-label="HumanityBridge home" className="hb-sidebar-logo">
             <BrandLogo className="h-10 w-[132px]" />
@@ -177,6 +195,7 @@ export function DashboardLayout({
           <button
             type="button"
             className="hb-mobile-sidebar-close"
+            ref={mobileCloseButtonRef}
             aria-label="Close navigation"
             onClick={() => setMobileNavigationOpen(false)}
           >
@@ -226,6 +245,7 @@ export function DashboardLayout({
             <button
               type="button"
               className="hb-mobile-nav-trigger"
+              ref={mobileNavTriggerRef}
               aria-label="Open navigation"
               aria-expanded={mobileNavigationOpen}
               onClick={() => setMobileNavigationOpen(true)}
