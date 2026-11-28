@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+<title id="title">HumanityBridge South Sudan</title><desc id="desc">A globe, three connected people and a bridge in South Sudan's national colours, beside the HumanityBridge South Sudan name.</desc>
+<defs>
+ <linearGradient id="ocean" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#071f45"/><stop offset=".48" stop-color="#087bd0"/><stop offset="1" stop-color="#20d4ef"/></linearGradient>
+ <linearGradient id="bridge" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f8fdff"/><stop offset=".45" stop-color="#a9c5df"/><stop offset="1" stop-color="#fff"/></linearGradient>
+ <linearGradient id="blueText" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#0789dc"/><stop offset="1" stop-color="#20c9ed"/></linearGradient>
+ <clipPath id="globeClip"><circle cx="212" cy="174" r="132"/></clipPath>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
+</defs>
+<g transform="translate(14 10)">
+ <ellipse cx="212" cy="331" rx="176" ry="18" fill="#061a32" opacity=".16" filter="url(#shadow)"/>
+ <circle cx="212" cy="174" r="145" fill="#071b35"/>
+ <circle cx="212" cy="174" r="137" fill="url(#ocean)" stroke="#b9e7ff" stroke-width="7"/>
+ <g clip-path="url(#globeClip)" fill="#f5fbff" opacity=".96">
+  <path d="M87 94l22-27 34-10 16 12 26-5 17 17-9 18-28 6-12 21-22 4-8 22-24-5-10-26-23-8zM179 44l26-12 34 9 10 17-20 12-3 18-21 8-20-14-19 2-9-22zM220 125l28-20 38 8 22 23-9 30-19 8-8 30-22 13-10 33-20-8-7-38-20-20 5-31zM291 72l25 8 22 24-9 20-25-4-18-19zM107 213l20-11 22 11 5 27-19 19-21-16z"/>
+  <path d="M66 173h292M212 37v274M112 73c44 42 44 160 0 202M312 73c-44 42-44 160 0 202" fill="none" stroke="#d5f4ff" stroke-width="2" opacity=".28"/>
+ </g>
+ <circle cx="212" cy="174" r="137" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="3"/>
+ <!-- three people: connected, hopeful, dignified -->
+ <g stroke="#06264c" stroke-width="7" stroke-linejoin="round">
+  <circle cx="106" cy="215" r="22" fill="#10bce8"/>
+  <path d="M74 292c2-39 12-62 32-62s31 23 33 62z" fill="#0789d8"/>
+  <circle cx="318" cy="215" r="22" fill="#10bce8"/>
+  <path d="M285 292c2-39 13-62 33-62s30 23 32 62z" fill="#0789d8"/>
+  <circle cx="212" cy="164" r="28" fill="#fff"/>
+  <path d="M163 292c4-58 18-93 49-93s45 35 49 93z" fill="#fff"/>
+  <path d="M165 219l-46 36M259 219l46 36" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round"/>
+ </g>
+ <!-- bridge arc -->
+ <path d="M30 303Q212 365 394 303L370 337Q212 391 54 337z" fill="url(#bridge)" stroke="#0a477d" stroke-width="6"/>
+ <path d="M56 322Q212 367 368 322" fill="none" stroke="#05a8e4" stroke-width="11" stroke-linecap="round"/>
+ <!-- South Sudan colour accent -->
+ <path d="M88 363h248" stroke="#111827" stroke-width="8" stroke-linecap="round"/>
+ <path d="M88 377h248" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+ <path d="M88 391h248" stroke="#0789d8" stroke-width="8" stroke-linecap="round"/>
+ <path d="M88 405h248" stroke="#0789d8" stroke-width="0"/>
+</g>
+<g font-family="Plus Jakarta Sans, Arial, sans-serif">
+ <text x="450" y="190" font-size="79" font-weight="800" letter-spacing="-3" fill="#102b46">HUMANITY</text>
+ <text x="450" y="278" font-size="88" font-weight="900" letter-spacing="-3.5" fill="url(#blueText)">BRIDGE</text>
+ <text x="455" y="337" font-size="39" font-weight="800" letter-spacing="3.2" fill="#102b46">SOUTH SUDAN</text>
+ <path d="M455 357h645" stroke="#0b8fd5" stroke-width="5" stroke-linecap="round"/>
+ <text x="455" y="398" font-size="20" font-weight="600" fill="#38516a">Together for a Dignified and Hopeful Tomorrow.</text>
+</g>
+</svg>
