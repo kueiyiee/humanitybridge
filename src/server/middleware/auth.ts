@@ -4,6 +4,7 @@ import { db, schema, nowUtc } from '../../db/index';
 import { hashToken, generateRandomToken, signHmac, verifyHmac } from '../utils/crypto';
 import { env } from '../config/env';
 import { AppError } from './errorHandler';
+import { matchesConfiguredOrigin } from '../utils/requestOrigin';
 import {
   DASHBOARD_ROLES,
   hasPermission,
@@ -148,9 +149,17 @@ export function verifyCsrfForMutations(req: AuthenticatedRequest, _res: Response
   ) {
     return next();
   }
-  // Only enforce CSRF when an authenticated session cookie is present
+  // Only enforce CSRF when an authenticated session cookie is present.
   if (!req.cookies?.[SESSION_COOKIE_NAME]) {
     return next();
+  }
+
+  // Defence in depth: a valid CSRF token must also arrive from the configured
+  // application origin when the browser supplies Origin or Referer.
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const referer = typeof req.headers.referer === 'string' ? req.headers.referer : undefined;
+  if (!matchesConfiguredOrigin(origin, referer, env.appUrl)) {
+    return next(new AppError(403, 'Cross-origin request rejected'));
   }
 
   const cookieToken = req.cookies?.[CSRF_COOKIE_NAME];

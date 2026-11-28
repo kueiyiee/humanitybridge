@@ -1,9 +1,24 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../../db/index';
 import { AppError, asyncHandler } from '../middleware/errorHandler';
 
 const router = Router();
+
+// Public reference lookups reveal only the minimum information needed to confirm
+// processing. Donor identity, amount, currency and payment channel are private.
+const donationStatusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many donation status lookups. Please try again later.',
+    data: null,
+  },
+});
 
 // Step 1: Create an INITIATED donation intent. Never confirms payment from form submission alone.
 router.post('/donations', asyncHandler(async (_req, _res) => {
@@ -22,17 +37,16 @@ router.post('/donations/:reference/sandbox-confirm', asyncHandler(async (_req, _
 
 router.get(
   '/donations/:reference/status',
+  donationStatusLimiter,
   asyncHandler(async (req, res) => {
-    const reference = String(req.params.reference);
+    const reference = String(req.params.reference).trim();
+    if (!reference || reference.length > 128) {
+      throw new AppError(404, 'Donation reference not found');
+    }
+
     const rows = await db
       .select({
-        donationReference: schema.donations.donationReference,
-        amount: schema.donations.amount,
-        currency: schema.donations.currency,
-        donorName: schema.donations.donorName,
-        isAnonymous: schema.donations.isAnonymous,
         status: schema.donations.status,
-        paymentChannel: schema.donations.paymentChannel,
         confirmedAt: schema.donations.confirmedAt,
         createdAt: schema.donations.createdAt,
       })
@@ -42,13 +56,12 @@ router.get(
     const donation = rows[0];
     if (!donation) throw new AppError(404, 'Donation reference not found');
 
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Pragma', 'no-cache');
     return res.json({
       success: true,
       message: 'Donation status retrieved',
-      data: {
-        ...donation,
-        donorName: donation.isAnonymous ? 'Anonymous Supporter' : donation.donorName,
-      },
+      data: donation,
     });
   }),
 );

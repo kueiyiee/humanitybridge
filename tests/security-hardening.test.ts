@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { hasValidMagicSignature } from '../src/server/utils/fileValidation';
+import { matchesConfiguredOrigin } from '../src/server/utils/requestOrigin';
 import assert from 'node:assert/strict';
 import {
   decryptMfaSecret,
@@ -78,4 +79,29 @@ test('AVIF uploads require the ISO base media file type marker', () => {
   const nonAvif = Buffer.from('00000018667479706d69736f', 'hex');
   assert.equal(hasValidMagicSignature(avif, 'image/avif'), true);
   assert.equal(hasValidMagicSignature(nonAvif, 'image/avif'), false);
+});
+
+test('request origin validation accepts the configured application origin', () => {
+  assert.equal(
+    matchesConfiguredOrigin('https://humanitybridge.example', undefined, 'https://humanitybridge.example'),
+    true,
+  );
+});
+
+test('request origin validation rejects cross-origin browser mutations', () => {
+  assert.equal(
+    matchesConfiguredOrigin('https://attacker.example', undefined, 'https://humanitybridge.example'),
+    false,
+  );
+});
+
+test('request origin validation uses Referer when Origin is unavailable', () => {
+  assert.equal(
+    matchesConfiguredOrigin(undefined, 'https://attacker.example/path', 'https://humanitybridge.example'),
+    false,
+  );
+});
+
+test('request origin validation rejects malformed browser origin values', () => {
+  assert.equal(matchesConfiguredOrigin('null', undefined, 'https://humanitybridge.example'), false);
 });
