@@ -197,6 +197,17 @@ export function HomePage() {
 
   return (
     <div className="hb-home bg-[#f8f7f1] text-[#26382d]">
+      <div className="mx-auto w-full max-w-7xl px-5 pt-5 sm:px-8 lg:px-10" aria-label="HumanityBridge South Sudan identity">
+        <img
+          src="/assets/humanitybridge-south-sudan-banner.svg"
+          alt="HumanityBridge South Sudan — Together for a Dignified and Hopeful Tomorrow"
+          className="mx-auto block h-auto max-h-[220px] w-full max-w-[980px] object-contain"
+          width="1920"
+          height="620"
+          fetchPriority="high"
+          decoding="async"
+        />
+      </div>
       <section className="overflow-hidden bg-[#f1f0e7]">
         <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-2 lg:gap-16 lg:px-10 lg:py-20">
           <div className="max-w-xl">
