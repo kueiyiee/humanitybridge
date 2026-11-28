@@ -83,7 +83,7 @@ export function AdminDashboardOverview({
 
   return (
     <div className="hb-admin-overview space-y-7">
-      <header className="hb-admin-hero flex flex-col gap-4 rounded-3xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-100/70 p-5 shadow-sm dark:border-slate-800 dark:from-[#171b1e] dark:via-[#171b1e] dark:to-[#20272b] sm:p-7 lg:flex-row lg:items-end lg:justify-between">
+      <header className="hb-admin-hero hb-command-hero relative isolate overflow-hidden flex flex-col gap-4 rounded-3xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-100/70 p-5 shadow-sm dark:border-slate-800 dark:from-[#171b1e] dark:via-[#171b1e] dark:to-[#20272b] sm:p-7 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-[var(--hb-accent-strong)]">Platform administration</p>
           <h1 className="mt-2 font-editorial text-3xl font-semibold tracking-tight text-[var(--hb-text-strong)] dark:text-white sm:text-4xl">
@@ -105,6 +105,15 @@ export function AdminDashboardOverview({
           </button>
         </div>
       </header>
+
+      {data?.metrics && (
+        <section aria-label="Executive snapshot" className="hb-executive-snapshot grid grid-cols-2 gap-3 rounded-2xl border border-slate-200/80 bg-white/70 p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/60 sm:grid-cols-4 sm:p-5">
+          <div><p className="text-[.62rem] font-bold uppercase tracking-[.12em] text-slate-500">Pending decisions</p><p className="mt-1 font-mono-tabular text-2xl font-semibold">{[data.metrics.pendingCases, data.metrics.storiesAwaitingModeration, data.metrics.pendingBankTransfers, data.metrics.outstandingAssistanceRequests, data.metrics.openSafeguardingAlerts].reduce((a,b)=>a+b,0).toLocaleString()}</p></div>
+          <div><p className="text-[.62rem] font-bold uppercase tracking-[.12em] text-slate-500">Verified cases</p><p className="mt-1 font-mono-tabular text-2xl font-semibold">{data.metrics.verifiedCases.toLocaleString()}</p></div>
+          <div><p className="text-[.62rem] font-bold uppercase tracking-[.12em] text-slate-500">Active campaigns</p><p className="mt-1 font-mono-tabular text-2xl font-semibold">{data.metrics.activeCampaigns.toLocaleString()}</p></div>
+          <div><p className="text-[.62rem] font-bold uppercase tracking-[.12em] text-slate-500">Confirmed donations</p><p className="mt-1 font-mono-tabular text-2xl font-semibold">{formatCurrency(data.metrics.confirmedDonationsUsd)}</p></div>
+        </section>
+      )}
 
       {isPending && (
         <div role="status" className={`${panelClass} text-sm text-slate-600 dark:text-slate-300`}>
@@ -182,7 +191,7 @@ export function AdminDashboardOverview({
                 <h2 id="campaign-progress-heading" className="font-editorial text-lg font-semibold">Campaign funding progress</h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Recorded amounts compared with campaign targets (USD).</p>
               </div>
-              <div className="h-64">
+              <div className="hb-chart-frame h-64" role="img" aria-label="Campaign funding comparison chart. Values are shown in the chart tooltip.">
                 {data.campaignPerformance.length === 0 ? (
                   <p className="pt-8 text-sm text-slate-500 dark:text-slate-400">No campaign records to chart.</p>
                 ) : (
@@ -200,12 +209,12 @@ export function AdminDashboardOverview({
               </div>
             </section>}
 
-            {can('admin:cases:review') && <section aria-labelledby="case-status-heading" className={panelClass}>
+            {can('admin:cases:review') && <section aria-labelledby="case-status-heading" className={`${panelClass} hb-analytics-panel hb-case-analytics`}>
               <div className="mb-4">
                 <h2 id="case-status-heading" className="font-editorial text-lg font-semibold">Humanitarian case status</h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Current case volume grouped by workflow stage.</p>
               </div>
-              <div className="h-64">
+              <div className="hb-chart-frame h-64" role="img" aria-label="Humanitarian cases grouped by current workflow status.">
                 {data.caseStatusBreakdown.length === 0 ? (
                   <p className="pt-8 text-sm text-slate-500 dark:text-slate-400">No case records to chart.</p>
                 ) : (

@@ -144,7 +144,7 @@ export function AdminCasesPanel() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="hb-admin-cases hb-admin-browser space-y-5">
       <div className="flex items-center justify-between">
         <h2 className="font-editorial text-2xl font-semibold">Humanitarian Case Verification</h2>
       </div>
@@ -165,7 +165,7 @@ export function AdminCasesPanel() {
 
       <div className="space-y-4">
         {cases.map((c) => (
-          <div key={c.id} className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+          <article key={c.id} className="hb-case-card bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <p className="font-mono-tabular text-xs font-semibold text-[#123F69] dark:text-[#00BCEB]">
@@ -182,14 +182,14 @@ export function AdminCasesPanel() {
               </span>
             </div>
 
-            {canViewConfidential && <div className="p-3.5 rounded-lg bg-[#F7F9FC] dark:bg-[#071324] border border-slate-200 dark:border-slate-800 text-xs space-y-1">
-              <p className="font-semibold text-slate-700 dark:text-slate-200">Confidential Verification Vault (Admin Only):</p>
+            {canViewConfidential && <details className="hb-beneficiary-vault rounded-xl border border-amber-200/70 bg-amber-50/60 p-4 text-xs dark:border-amber-900/60 dark:bg-amber-950/20"><summary className="cursor-pointer font-bold text-amber-900 dark:text-amber-200">Restricted beneficiary information · authorized access only</summary><div className="mt-3 space-y-1.5 border-t border-amber-200/70 pt-3 dark:border-amber-900/60">
+              <p className="font-semibold text-amber-900 dark:text-amber-200">Confidential Verification Vault (Admin Only)</p>
               <p>Beneficiary: {c.beneficiaryFullName} · {c.beneficiaryAgeBand} · {c.beneficiaryGender}</p>
               <p>Household size: {c.householdSize} · Preferred language: {c.beneficiaryPreferredLanguage || 'Not recorded'}</p>
               {c.beneficiaryNeedsNotes && <p>Priority/accessibility notes: {c.beneficiaryNeedsNotes}</p>}
               <p>Contact: {c.privateContactName} ({c.privateContactPhone})</p>
               <p>Notes: {c.privateLocationNotes}</p>
-            </div>}
+            </div></details>}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold">Supporting evidence:</span>
               {c.documents.length === 0 && <span className="text-slate-500">No evidence attached.</span>}
@@ -288,7 +288,7 @@ export function AdminCasesPanel() {
                 </button>}
               </div>
             </div>}
-          </div>
+          </article>
         ))}
       </div>
     </div>
@@ -1274,7 +1274,7 @@ export function AdminCampaignsPanel() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="hb-admin-campaigns hb-admin-browser space-y-6">
       {canManageCampaigns && <form onSubmit={handleCreate} className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
         <h2 className="font-editorial text-xl font-semibold">Create Campaign Draft</h2>
         {msg && <p role="status" className="text-xs text-[#16865D]">{msg}</p>}
@@ -1307,9 +1307,9 @@ export function AdminCampaignsPanel() {
       </form>}
 
       {isError && <p role="alert" className="text-sm text-rose-600">{error instanceof Error ? error.message : 'Campaigns could not be loaded.'}</p>}
-      <div className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-[#F7F9FC] dark:bg-[#071324] text-xs text-[#748196]">
+      <div className="hb-campaign-table bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto"><table className="w-full text-sm text-left">
+          <caption className="sr-only">Campaigns, confirmed funding, targets, status, coordinators and available actions</caption><thead className="bg-[#F7F9FC] dark:bg-[#071324] text-xs text-[#748196]">
             <tr>
               <th className="px-5 py-3">Campaign</th>
               <th className="px-5 py-3 text-right">Confirmed Raised</th>
@@ -1360,7 +1360,7 @@ export function AdminCampaignsPanel() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );
