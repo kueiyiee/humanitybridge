@@ -484,3 +484,306 @@
   .hb-admin-console .hb-admin-overview .hb-metric-card { animation: none !important; }
   .hb-admin-console .hb-console-sidebar { transition: none !important; }
 }
+
+
+/* --------------------------------------------------------------------------
+   HumanityBridge — premium experience layer
+   Visual-only overrides. No application state, routes, API contracts or
+   interaction handlers are changed by this stylesheet.
+   -------------------------------------------------------------------------- */
+:root {
+  --hb-radius-card: 1.35rem;
+  --hb-radius-control: .9rem;
+  --hb-premium-shadow: 0 26px 70px -46px rgb(18 26 31 / 42%), 0 2px 8px rgb(18 26 31 / 4%);
+  --hb-premium-shadow-hover: 0 32px 82px -42px rgb(18 26 31 / 46%), 0 8px 22px rgb(18 26 31 / 7%);
+}
+.dark {
+  --hb-premium-shadow: 0 28px 76px -42px rgb(0 0 0 / 78%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  --hb-premium-shadow-hover: 0 34px 90px -42px rgb(0 0 0 / 84%), inset 0 1px 0 rgb(255 255 255 / 7%);
+}
+
+/* Public navigation: calm, editorial and tactile. */
+.hb-public-shell > header {
+  padding-inline: max(0px, env(safe-area-inset-left));
+  border-bottom: 1px solid color-mix(in srgb, var(--hb-border) 72%, transparent) !important;
+  background: color-mix(in srgb, var(--hb-glass-strong) 88%, transparent) !important;
+  box-shadow: 0 12px 38px -34px rgb(20 28 33 / 48%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(165%) !important;
+  backdrop-filter: blur(28px) saturate(165%) !important;
+}
+.hb-public-nav-link { letter-spacing: -.01em !important; }
+.hb-public-nav-link::after { height: 2px !important; }
+.hb-public-shell header .hb-menu-trigger,
+.hb-public-shell header button[aria-label="Choose language"],
+.hb-public-shell header button[aria-label^="Switch to"] {
+  transition: transform 180ms var(--hb-ease), box-shadow 180ms var(--hb-ease), background 180ms ease !important;
+}
+.hb-public-shell header .hb-menu-trigger:hover,
+.hb-public-shell header button[aria-label="Choose language"]:hover,
+.hb-public-shell header button[aria-label^="Switch to"]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -16px rgb(20 28 33 / 55%);
+}
+
+/* Homepage hero: editorial hierarchy with a confident, framed visual. */
+.hb-home > section:first-child {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-bottom: 1px solid var(--hb-border);
+  background:
+    radial-gradient(ellipse at 84% 8%, rgb(129 166 181 / 20%), transparent 38%),
+    radial-gradient(ellipse at 4% 100%, rgb(177 187 194 / 22%), transparent 36%),
+    linear-gradient(135deg, #fbfcfc 0%, #f0f3f4 56%, #e7ecee 100%) !important;
+}
+.dark .hb-home > section:first-child {
+  background:
+    radial-gradient(ellipse at 84% 8%, rgb(92 141 160 / 18%), transparent 38%),
+    radial-gradient(ellipse at 4% 100%, rgb(76 91 101 / 18%), transparent 36%),
+    linear-gradient(135deg, #101519 0%, #141c21 56%, #1b252b 100%) !important;
+}
+.hb-home > section:first-child > div {
+  gap: clamp(2.5rem, 6vw, 5.5rem) !important;
+  padding-top: clamp(3.75rem, 7vw, 6.8rem) !important;
+  padding-bottom: clamp(3.75rem, 7vw, 6.8rem) !important;
+}
+.hb-home .hb-home-kicker {
+  border-color: color-mix(in srgb, var(--hb-accent) 30%, transparent) !important;
+  background: color-mix(in srgb, var(--hb-glass-strong) 72%, transparent);
+  color: var(--hb-accent-strong) !important;
+  box-shadow: 0 8px 26px -22px rgb(30 45 55 / 40%);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.hb-home .hb-home-headline {
+  max-width: 12ch;
+  color: var(--hb-text-strong) !important;
+  font-size: clamp(2.8rem, 5.2vw, 5.25rem) !important;
+  line-height: .99 !important;
+  letter-spacing: -.065em !important;
+  text-wrap: balance;
+}
+.hb-home .hb-home-copy {
+  max-width: 36rem;
+  color: var(--hb-muted) !important;
+  font-size: clamp(1rem, 1.35vw, 1.18rem) !important;
+  line-height: 1.8 !important;
+}
+.hb-home .hb-home-primary-action {
+  min-height: 3.25rem;
+  border-radius: 999px !important;
+  background: #20272c !important;
+  box-shadow: 0 14px 30px -18px rgb(15 22 27 / 70%);
+  color: #fff !important;
+  padding-inline: 1.55rem !important;
+}
+.hb-home .hb-home-primary-action:hover {
+  transform: translateY(-2px);
+  background: #0f1519 !important;
+  box-shadow: 0 18px 34px -18px rgb(15 22 27 / 76%);
+}
+.hb-home .hb-home-secondary-action {
+  min-height: 3.25rem;
+  border-radius: 999px !important;
+  border-color: color-mix(in srgb, var(--hb-text) 22%, transparent) !important;
+  background: color-mix(in srgb, var(--hb-glass-strong) 72%, transparent);
+  color: var(--hb-text-strong) !important;
+}
+.hb-home .hb-home-secondary-action:hover {
+  transform: translateY(-2px);
+  border-color: var(--hb-accent) !important;
+  background: var(--hb-glass-strong);
+}
+.hb-home > section:first-child > div > div:last-child {
+  min-height: clamp(22rem, 43vw, 34rem) !important;
+  border: 1px solid rgb(255 255 255 / 68%);
+  border-radius: 1.8rem !important;
+  box-shadow: 0 38px 90px -46px rgb(13 24 31 / 62%), 0 4px 14px rgb(18 28 35 / 10%) !important;
+}
+.hb-home > section:first-child > div > div:last-child img {
+  transition: transform 900ms cubic-bezier(.2,.7,.2,1);
+}
+.hb-home > section:first-child > div > div:last-child:hover img { transform: scale(1.035); }
+
+/* Impact figures and content cards: stronger rhythm, quieter borders. */
+.hb-home > section:nth-of-type(2) {
+  border-color: var(--hb-border) !important;
+  background: color-mix(in srgb, var(--hb-glass-strong) 82%, transparent) !important;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.hb-home > section:nth-of-type(2) p:first-child {
+  color: var(--hb-text-strong) !important;
+  font-size: clamp(2rem, 3vw, 2.7rem) !important;
+  letter-spacing: -.055em;
+}
+.hb-home main article,
+.hb-home article {
+  border-color: var(--hb-border) !important;
+  border-radius: var(--hb-radius-card) !important;
+  box-shadow: var(--hb-premium-shadow);
+  transition: transform 220ms var(--hb-ease), box-shadow 220ms var(--hb-ease), border-color 220ms ease;
+}
+.hb-home article:hover {
+  transform: translateY(-5px);
+  border-color: color-mix(in srgb, var(--hb-accent) 44%, var(--hb-border)) !important;
+  box-shadow: var(--hb-premium-shadow-hover);
+}
+.hb-home article img { transition: transform 650ms var(--hb-ease); }
+.hb-home article:hover img { transform: scale(1.035); }
+.hb-home h2 { letter-spacing: -.045em !important; }
+.hb-home section:not(:first-child) { scroll-margin-top: 6rem; }
+
+/* Shared controls, panels and tables across public and workspace pages. */
+.hb-public-shell main :is(button, a)[class*="rounded-xl"],
+.hb-dashboard-shell main :is(button, a)[class*="rounded-xl"] {
+  transition: transform 180ms var(--hb-ease), box-shadow 180ms var(--hb-ease), border-color 180ms ease, background-color 180ms ease;
+}
+.hb-public-shell main :is(input, select, textarea),
+.hb-dashboard-shell main :is(input, select, textarea) {
+  min-height: 2.75rem;
+  border-radius: var(--hb-radius-control) !important;
+  box-shadow: inset 0 1px 2px rgb(15 25 32 / 3%);
+}
+.hb-public-shell main textarea,
+.hb-dashboard-shell main textarea { min-height: 7rem; }
+.hb-public-shell main :is(input, select, textarea)::placeholder,
+.hb-dashboard-shell main :is(input, select, textarea)::placeholder { color: var(--hb-subtle); opacity: 1; }
+.hb-public-shell main :is(button, a):focus-visible,
+.hb-dashboard-shell main :is(button, a):focus-visible {
+  outline-color: var(--hb-accent) !important;
+  outline-offset: 4px !important;
+}
+.hb-public-shell main table,
+.hb-dashboard-shell main table { border-collapse: separate; border-spacing: 0; }
+.hb-public-shell main thead th,
+.hb-dashboard-shell main thead th {
+  padding-top: .9rem;
+  padding-bottom: .9rem;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+.hb-public-shell main tbody tr,
+.hb-dashboard-shell main tbody tr { transition: background-color 150ms ease; }
+.hb-public-shell main tbody tr:hover,
+.hb-dashboard-shell main tbody tr:hover { background: color-mix(in srgb, var(--hb-accent) 5%, transparent); }
+
+/* Workspace: elevated shell, calmer chrome and clearer active state. */
+.hb-admin-console {
+  --hb-admin-width: 17rem;
+  background-attachment: fixed;
+}
+.hb-admin-console .hb-console-sidebar {
+  border-right-color: color-mix(in srgb, var(--hb-admin-border) 78%, transparent);
+  box-shadow: 14px 0 44px -42px rgb(12 20 25 / 62%), inset -1px 0 0 rgb(255 255 255 / 28%);
+}
+.hb-admin-console .hb-sidebar-brand { min-height: 9.1rem; padding-inline: 1.4rem; }
+.hb-admin-console .hb-sidebar-nav-item {
+  min-height: 2.7rem;
+  border-radius: .9rem;
+  padding-inline: .8rem;
+  font-size: .78rem;
+}
+.hb-admin-console .hb-sidebar-nav-item.is-active {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--hb-accent) 18%, transparent), color-mix(in srgb, var(--hb-accent) 7%, transparent));
+  box-shadow: inset 3px 0 0 var(--hb-accent), 0 8px 20px -18px currentColor;
+}
+.hb-admin-console .hb-console-topbar {
+  min-height: 4.6rem;
+  border-bottom-color: var(--hb-admin-border) !important;
+}
+.hb-admin-console .hb-topbar-inner { min-height: 4.6rem; }
+.hb-admin-console .hb-console-content {
+  max-width: 1760px;
+  padding-top: clamp(1.5rem, 3vw, 2.8rem);
+}
+.hb-admin-console .hb-account-trigger,
+.hb-admin-console .hb-topbar-icon-button {
+  border-radius: 999px;
+  transition: transform 170ms var(--hb-ease), background 170ms ease, box-shadow 170ms ease;
+}
+.hb-admin-console .hb-account-trigger:hover,
+.hb-admin-console .hb-topbar-icon-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -18px currentColor;
+}
+.hb-admin-console .hb-metric-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.2rem !important;
+  border-color: var(--hb-admin-border) !important;
+  background: linear-gradient(145deg, var(--hb-dash-panel-strong), var(--hb-dash-panel)) !important;
+  box-shadow: var(--hb-premium-shadow) !important;
+}
+.hb-admin-console .hb-metric-card::after {
+  position: absolute;
+  top: -3.2rem;
+  right: -2.7rem;
+  width: 8rem;
+  height: 8rem;
+  border: 1px solid color-mix(in srgb, var(--hb-accent) 18%, transparent);
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
+}
+.hb-admin-console .hb-metric-card:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--hb-accent) 38%, var(--hb-admin-border)) !important;
+  box-shadow: var(--hb-premium-shadow-hover) !important;
+}
+.hb-admin-console .hb-metric-icon { border-radius: .9rem; }
+.hb-admin-console .hb-mobile-dock {
+  border: 1px solid var(--hb-admin-border);
+  border-bottom: 0;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: color-mix(in srgb, var(--hb-admin-panel) 92%, transparent);
+  box-shadow: 0 -16px 48px -38px rgb(10 18 24 / 52%);
+  padding-bottom: max(.35rem, env(safe-area-inset-bottom));
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  backdrop-filter: blur(26px) saturate(160%);
+}
+.hb-admin-console .hb-mobile-dock button { min-height: 3.7rem; }
+.hb-admin-console .hb-mobile-dock button.is-active {
+  color: var(--hb-text-strong);
+}
+.hb-admin-console .hb-mobile-dock button.is-active > span:first-child {
+  border-radius: .85rem;
+  background: var(--hb-accent-soft);
+  box-shadow: 0 0 0 7px var(--hb-accent-soft);
+}
+.hb-admin-console .hb-sidebar-backdrop {
+  background: rgb(8 13 17 / 48%);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+/* Keep motion restrained and honour the visitor's system preference. */
+@media (prefers-reduced-motion: reduce) {
+  .hb-home article,
+  .hb-home article img,
+  .hb-home > section:first-child img,
+  .hb-admin-console .hb-metric-card,
+  .hb-public-shell header button { transition: none !important; }
+}
+@media (max-width: 1023px) {
+  .hb-admin-console { --hb-admin-width: 17rem; }
+  .hb-admin-console .hb-console-content { padding-inline: clamp(1rem, 3vw, 1.5rem); }
+}
+@media (max-width: 767px) {
+  .hb-home > section:first-child > div { padding-top: 3rem !important; padding-bottom: 3rem !important; }
+  .hb-home .hb-home-headline { max-width: 11ch; font-size: clamp(2.65rem, 11vw, 3.7rem) !important; }
+  .hb-home > section:first-child > div > div:last-child { min-height: 20rem !important; border-radius: 1.25rem !important; }
+  .hb-home > section:nth-of-type(2) > div { padding-block: 1.4rem !important; }
+  .hb-admin-console .hb-console-content { padding-top: 1.25rem; padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  .hb-admin-console .hb-console-topbar,
+  .hb-admin-console .hb-topbar-inner { min-height: 3.9rem; }
+  .hb-admin-console .hb-topbar-inner { padding-inline: .9rem; }
+  .hb-admin-console .hb-topbar-breadcrumb { gap: .35rem; font-size: .75rem; }
+  .hb-admin-console .hb-mobile-dock { gap: .1rem; }
+}
+@media (max-width: 380px) {
+  .hb-home .hb-home-headline { font-size: 2.45rem !important; }
+  .hb-admin-console .hb-topbar-breadcrumb > span { display: none; }
+}
