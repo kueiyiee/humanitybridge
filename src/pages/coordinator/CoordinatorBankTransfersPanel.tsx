@@ -96,7 +96,7 @@ export function CoordinatorBankTransfersPanel() {
       <header>
         <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-cyan-700 dark:text-cyan-300">Offline disbursement control</p>
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-950 dark:text-white">External bank transfer evidence</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">Record a transfer only after it has been made through the organisation's bank. Attach the bank-issued confirmation. Platform Administration independently reviews the record before an organisational receipt is issued. HumanityBridge does not collect bank credentials or process online payments.</p>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">Record a transfer only after it has been made through the organisation's bank. Attach the bank-issued confirmation. Platform Administration independently reviews the record before an organisational receipt is issued. HumanityBridge SS does not collect bank credentials or process online payments.</p>
       </header>
       {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{message}</p>}
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">{error}</p>}

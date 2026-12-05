@@ -1,4 +1,4 @@
-# HumanityBridge UI, Accessibility and Security Review
+# HumanityBridge SS UI, Accessibility and Security Review
 
 **Review scope:** Source-level inspection of the public layout, public navigation, administrator shell, executive overview, shared metric cards, global theme CSS, environment configuration and SQLite persistence path.
 

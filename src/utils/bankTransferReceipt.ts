@@ -56,7 +56,7 @@ export function writeBankTransferReceipt(target: Window, receipt: BankTransferRe
   target.document.open();
   target.document.write(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HumanityBridge Receipt ${escapeHtml(receipt.receiptNumber)}</title>
+<title>HumanityBridge SS Receipt ${escapeHtml(receipt.receiptNumber)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box}body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1f3025;margin:0;background:#f5f8f4;padding:32px}
@@ -70,12 +70,12 @@ table{width:100%;border-collapse:collapse;margin-top:24px}th,td{padding:13px 10p
 .actions{max-width:820px;margin:16px auto;display:flex;justify-content:flex-end}button{border:0;border-radius:8px;background:#20583a;color:#fff;padding:11px 18px;font-weight:700;cursor:pointer}
 @media print{body{padding:0;background:#fff}.sheet{max-width:none;border:0;box-shadow:none;padding:24px}.actions{display:none}}
 </style></head><body><main class="sheet">
-<div class="brand-lockup"><img class="brand-logo" src="${escapeHtml(humanityBridgeLogo)}" alt="HumanityBridge official logo"></div>
+<div class="brand-lockup"><img class="brand-logo" src="${escapeHtml(humanityBridgeLogo)}" alt="HumanityBridge SS official logo"></div>
 <h1>External Bank Transfer Verification Receipt</h1>
 <p class="sub">Official organisational acknowledgement · Issued ${escapeHtml(formatDate(receipt.receiptIssuedAt))}</p>
 <span class="status">VERIFIED RECORD</span>
 <table><tbody>${tableRows}</tbody></table>
-<div class="notice"><strong>Important clarification:</strong> This is a HumanityBridge organisational receipt confirming that the submitted external bank-transfer record and supporting evidence were reviewed and approved by an authorised reviewer. It is not issued by the bank and does not replace the bank's official transaction receipt or statement.</div>
+<div class="notice"><strong>Important clarification:</strong> This is a HumanityBridge SS organisational receipt confirming that the submitted external bank-transfer record and supporting evidence were reviewed and approved by an authorised reviewer. It is not issued by the bank and does not replace the bank's official transaction receipt or statement.</div>
 <div class="footer">Keep this receipt with the original bank confirmation. Receipt reference: ${escapeHtml(receipt.receiptNumber)}. Any correction or dispute should quote this reference and the case reference.</div>
 </main><div class="actions"><button onclick="window.print()">Print / Save as PDF</button></div></body></html>`);
   target.document.close();

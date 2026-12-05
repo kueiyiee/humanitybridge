@@ -6,7 +6,7 @@ const DICTIONARY: Record<AppLocale, Record<string, string>> = {
   en: {
     heroHeadline: 'Every Story Matters. Every Life Deserves Dignity.',
     heroSub:
-      'HumanityBridge helps communities document verified needs and connect with responsible, accountable support.',
+      'HumanityBridge SS helps communities document verified needs, share their experiences with consent, and connect with responsible, accountable support.',
     ctaStories: 'Explore our stories',
     ctaDifference: 'Support a community',
     donateNow: 'Donate Now',

@@ -9,8 +9,67 @@ import {
   signHmac,
   verifyHmac,
 } from '../src/server/utils/crypto';
+import { env, validateEnvironment } from '../src/server/config/env';
+import { apiRequest } from '../src/services/api';
 
 process.env.MFA_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+test('development startup requires a stable CSRF secret', () => {
+  if (env.isProduction) return;
+
+  const originalSecret = process.env.CSRF_SECRET;
+  try {
+    delete process.env.CSRF_SECRET;
+    assert.throws(validateEnvironment, /stable CSRF_SECRET of at least 32 characters/);
+
+    process.env.CSRF_SECRET = 'x'.repeat(32);
+    assert.doesNotThrow(validateEnvironment);
+  } finally {
+    if (originalSecret === undefined) delete process.env.CSRF_SECRET;
+    else process.env.CSRF_SECRET = originalSecret;
+  }
+});
+
+test('API client retries once with the refreshed CSRF cookie after a stale signature', async () => {
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const originalFetch = globalThis.fetch;
+  let cookie = 'hb_csrf=stale-token';
+  let requestCount = 0;
+
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { get cookie() { return cookie; } },
+  });
+  globalThis.fetch = async (_input, init) => {
+    requestCount += 1;
+    if (requestCount === 1) {
+      cookie = 'hb_csrf=fresh-token';
+      return new Response(JSON.stringify({ success: false, message: 'Invalid CSRF signature' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    assert.equal(new Headers(init?.headers).get('X-CSRF-Token'), 'fresh-token');
+    return new Response(JSON.stringify({ success: true, data: { id: 1 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    const response = await apiRequest<{ id: number }>('/admin/campaigns', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Recovery check' }),
+    });
+    assert.equal(requestCount, 2);
+    assert.deepEqual(response.data, { id: 1 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
 
 test('MFA secret encryption round-trips and uses a versioned envelope', () => {
   const secret = 'JBSWY3DPEHPK3PXP';
@@ -88,9 +147,26 @@ test('request origin validation accepts the configured application origin', () =
   );
 });
 
+test('request origin validation accepts the actual request origin when APP_URL differs', () => {
+  assert.equal(
+    matchesConfiguredOrigin(
+      'http://localhost',
+      undefined,
+      'http://localhost:3001',
+      'http://localhost',
+    ),
+    true,
+  );
+});
+
 test('request origin validation rejects cross-origin browser mutations', () => {
   assert.equal(
-    matchesConfiguredOrigin('https://attacker.example', undefined, 'https://humanitybridge.example'),
+    matchesConfiguredOrigin(
+      'https://attacker.example',
+      undefined,
+      'https://humanitybridge.example',
+      'https://humanitybridge.example',
+    ),
     false,
   );
 });

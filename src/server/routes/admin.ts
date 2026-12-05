@@ -1,16 +1,31 @@
 import { Router } from 'express';
 import { constants as fsConstants } from 'node:fs';
-import { access } from 'node:fs/promises';
-import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { db, schema, nowUtc, getDbDiagnostics, checkDatabaseConnection } from '../../db/index';
-import { createCampaignSchema, createStorySchema } from '../../../packages/shared/validation';
+import { access, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { and, count, desc, eq, exists, gte, inArray, isNotNull, isNull, like, lte, ne, or, sql } from 'drizzle-orm';
+import { db, schema, nowUtc, toDatabaseTimestamp, getDbDiagnostics, checkDatabaseConnection } from '../../db/index';
+import {
+  createCampaignImpactReportSchema,
+  createCampaignSchema,
+  createStorySchema,
+  communityCommentModerationSchema,
+  supportContributionReviewSchema,
+  updateCampaignSchema,
+} from '../../../packages/shared/validation';
+import {
+  PUBLIC_SITE_CONTENT_SETTING_KEY,
+  publicSiteContentSchema,
+} from '../../../packages/shared/siteContent';
 import {
   ARTICLE_STATUSES,
+  COMMUNICATION_PRIORITIES,
+  COMMUNICATION_STATUSES,
   CAMPAIGN_STATUSES,
   ALL_DASHBOARD_ROLES,
   DASHBOARD_ROLES,
   hasPermission,
   ROLE_DISPLAY_NAMES,
+  STORY_STATUSES,
   type ArticleStatus,
   type CampaignStatus,
   type DashboardRole,
@@ -24,12 +39,47 @@ import { env } from '../config/env';
 import { checkPublicMediaStorage } from '../services/mediaStorage';
 import { validateStoryImageUrl } from '../services/storyMediaValidation';
 import { invalidateImpactSummaryCache } from '../services/impactReporting';
+import { getStoryPublicationBlockers } from '../utils/storySafeguarding';
+import { getCampaignFinanceSummaries } from '../services/campaignFinance';
+import { getAdminSiteContent } from '../services/publicSiteContent';
 
 const router = Router();
 
 const ADMIN_CONSOLE_ROLES = ALL_DASHBOARD_ROLES.filter(
   (role) => role !== DASHBOARD_ROLES.COMMUNITY_COORDINATOR,
 );
+
+function communicationTimestamp(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'string' && value.trim()) return value;
+  return null;
+}
+
+function parseAdminListDate(value: unknown, field: string, endOfDay = false): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new AppError(400, `The ${field} filter must use YYYY-MM-DD format.`);
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new AppError(400, `The ${field} filter date is invalid.`);
+  }
+  if (endOfDay) date.setUTCHours(23, 59, 59, 999);
+  return toDatabaseTimestamp(date);
+}
+
+function parseAdminPage(value: unknown): number {
+  const page = Number(value || 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100_000) throw new AppError(400, 'The requested page is invalid.');
+  return page;
+}
+
+function parseAdminPageSize(value: unknown): number {
+  if (value === undefined) return 25;
+  const pageSize = Number(value);
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) throw new AppError(400, 'The requested page size is invalid.');
+  return pageSize;
+}
 
 function getAdminPermission(req: AuthenticatedRequest): string | undefined {
   const { method, path } = req;
@@ -52,19 +102,27 @@ function getAdminPermission(req: AuthenticatedRequest): string | undefined {
     if (path.endsWith('/verify')) return 'admin:cases:verify';
     return 'admin:cases:review';
   }
+  if (path.startsWith('/stories/') && (
+    path.endsWith('/consent/verify') || path.endsWith('/identity-protection/review')
+  )) {
+    return 'admin:safeguarding:manage';
+  }
   if (path.startsWith('/stories')) {
     if (path.endsWith('/review') &&
-      ['PUBLISHED', 'UNPUBLISHED'].includes(String(req.body?.decision || '').toUpperCase())) {
+      ['SCHEDULED', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED', 'WITHDRAWN'].includes(
+        String(req.body?.decision || '').toUpperCase(),
+      )) {
       return 'admin:stories:publish';
     }
     return 'admin:stories:moderate';
   }
   if (path.startsWith('/campaigns')) {
     if (path.endsWith('/assign-coordinator')) return 'admin:campaigns:assign';
+    if (/\/impact-reports\/\d+$/.test(path) && method === 'PATCH') return 'admin:campaigns:approve';
     if (method === 'PATCH' && path !== '/campaigns') {
       const status = String(req.body?.status || '').toUpperCase();
-      if (status === 'APPROVED' || status === 'REJECTED') return 'admin:campaigns:approve';
-      if (status === 'ACTIVE') return 'admin:campaigns:publish';
+      if (status === 'APPROVED' || status === 'DRAFT') return 'admin:campaigns:approve';
+      if (status === 'ACTIVE' || status === 'SCHEDULED') return 'admin:campaigns:publish';
     }
     return 'admin:campaigns:manage';
   }
@@ -80,13 +138,18 @@ function getAdminPermission(req: AuthenticatedRequest): string | undefined {
     return 'admin:news:manage';
   }
   if (path.startsWith('/volunteers') || path.startsWith('/partnerships')) return 'admin:outreach:manage';
+  if (path.startsWith('/communications')) return 'admin:outreach:manage';
   if (path.startsWith('/assistance-requests')) return 'admin:assistance:manage';
-  if (path.startsWith('/donations') || path.startsWith('/bank-transfers') || path === '/distributions') {
+  if (path.startsWith('/donations') || path.startsWith('/financial-reports') || path.startsWith('/bank-transfers') || path === '/distributions') {
     return 'admin:donations:reconcile';
   }
+  if (path.startsWith('/external-contributions')) return 'admin:donations:reconcile';
+  if (path.startsWith('/support-contributions')) return 'admin:donations:reconcile';
+  if (path.startsWith('/community-comments')) return 'admin:stories:moderate';
   if (path.startsWith('/safeguarding') || path.startsWith('/privacy-requests')) {
     return 'admin:safeguarding:manage';
   }
+  if (path.startsWith('/site-content')) return 'admin:settings:manage';
   if (path === '/settings') return 'admin:settings:manage';
   if (path === '/audit-logs') return 'admin:audit:read';
   return undefined;
@@ -107,6 +170,64 @@ function slugify(title: string): string {
     .slice(0, 80)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+async function validateStoryConsentEvidence(
+  mediaId: number | undefined,
+  userId: number,
+  storyId?: number,
+  currentMediaId?: number | null,
+): Promise<number | null> {
+  if (!mediaId) return null;
+  const [file] = await db.select({
+    id: schema.mediaFiles.id,
+    storageScope: schema.mediaFiles.storageScope,
+    uploadedBy: schema.mediaFiles.uploadedBy,
+  }).from(schema.mediaFiles).where(eq(schema.mediaFiles.id, mediaId)).limit(1);
+  if (!file || file.storageScope !== 'PRIVATE_STORY_CONSENT') {
+    throw new AppError(400, 'Select a privately stored consent document.');
+  }
+  if (file.uploadedBy !== userId && currentMediaId !== mediaId) {
+    throw new AppError(403, 'Only the uploader can attach new private consent evidence.');
+  }
+  const linkedElsewhere = await db.select({ storyId: schema.storyConsents.storyId })
+    .from(schema.storyConsents)
+    .where(and(
+      eq(schema.storyConsents.consentEvidenceMediaId, mediaId),
+      storyId ? ne(schema.storyConsents.storyId, storyId) : undefined,
+    ))
+    .limit(1);
+  if (linkedElsewhere.length) {
+    throw new AppError(409, 'Consent evidence is already linked to another story.');
+  }
+  return mediaId;
+}
+
+function assertSubmissionConsent(input: {
+  saveAsDraft: boolean;
+  consentStory: boolean;
+  consentReference?: string;
+  consentEvidenceMediaId?: number;
+  consentMedia: boolean;
+  hasMedia: boolean;
+  consentIdentity: boolean;
+  anonymousPublication: boolean;
+  isMinorSubject: boolean;
+  guardianConsentRecorded: boolean;
+}) {
+  if (input.saveAsDraft) return;
+  if (!input.consentStory || (input.consentReference || '').trim().length < 3 || !input.consentEvidenceMediaId) {
+    throw new AppError(400, 'Submitting for review requires documented story consent and private evidence.');
+  }
+  if (input.hasMedia && !input.consentMedia) {
+    throw new AppError(400, 'Documented media consent is required before submitting images.');
+  }
+  if (!input.anonymousPublication && !input.consentIdentity) {
+    throw new AppError(400, 'Identity consent or identity-protected publication is required before submission.');
+  }
+  if (input.isMinorSubject && !input.guardianConsentRecorded) {
+    throw new AppError(400, 'Documented guardian consent is required before submitting a minor-related story.');
+  }
+}
+
 function parseStoryMedia(input: unknown): Array<{ url: string; altText: string; caption: string | null }> {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > 12) {
@@ -114,13 +235,26 @@ function parseStoryMedia(input: unknown): Array<{ url: string; altText: string; 
   }
   return input.map((item) => {
     const altText = typeof item?.altText === 'string' ? item.altText.trim() : '';
-    if (altText.length < 3 || altText.length > 255) {
-      throw new AppError(400, 'Add descriptive alternative text (3–255 characters) for every story image');
+    let letterCount = 0;
+    for (const character of altText) {
+      if (character.toLowerCase() !== character.toUpperCase()) letterCount += 1;
+    }
+    if (altText.length < 10 || altText.length > 255 || letterCount < 3) {
+      throw new AppError(400, 'Add meaningful alternative text (at least 10 characters) for every story image');
     }
     const caption = typeof item?.caption === 'string' ? item.caption.trim() : '';
     if (caption.length > 500) throw new AppError(400, 'Image captions cannot exceed 500 characters');
     return { url: String(item?.url || ''), altText, caption: caption || null };
   });
+}
+
+function parseOptionalTimestamp(value: string | undefined, field: string): Date | null {
+  if (!value) return null;
+  const timestamp = new Date(value);
+  if (!Number.isFinite(timestamp.getTime())) {
+    throw new AppError(400, `${field} must be a valid date.`);
+  }
+  return timestamp;
 }
 
 async function checkDirectoryAccess(directory: string): Promise<'available' | 'unavailable'> {
@@ -195,33 +329,59 @@ async function assertCampaignRegionAccess(user: NonNullable<AuthenticatedRequest
 router.get(
   '/dashboard',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const canManageUsers = hasPermission(req.user!.role, 'admin:users:manage');
+    const canReviewCases = hasPermission(req.user!.role, 'admin:cases:review');
+    const canManageCampaigns = hasPermission(req.user!.role, 'admin:campaigns:manage');
+    const canModerateStories = hasPermission(req.user!.role, 'admin:stories:moderate');
+    const canReconcileDonations = hasPermission(req.user!.role, 'admin:donations:reconcile');
+    const canManageAssistance = hasPermission(req.user!.role, 'admin:assistance:manage');
+    const canManageSafeguarding = hasPermission(req.user!.role, 'admin:safeguarding:manage');
+    const canViewSystemHealth = hasPermission(req.user!.role, 'admin:settings:manage');
+
+    const defaultActivityEnd = new Date();
+    const defaultActivityStart = new Date(defaultActivityEnd);
+    defaultActivityStart.setUTCDate(1);
+    defaultActivityStart.setUTCMonth(defaultActivityStart.getUTCMonth() - 5);
+    const activityStartDate = parseAdminListDate(req.query.from, 'start') ? new Date(`${String(req.query.from)}T00:00:00.000Z`) : defaultActivityStart;
+    const activityEndDate = parseAdminListDate(req.query.to, 'end', true) ? new Date(`${String(req.query.to)}T23:59:59.999Z`) : defaultActivityEnd;
+    const activityStart = toDatabaseTimestamp(activityStartDate);
+    const activityEnd = toDatabaseTimestamp(activityEndDate);
+    if (new Date(activityStart) > new Date(activityEnd)) {
+      throw new AppError(400, 'The dashboard start date must not be after the end date.');
+    }
+
     const [usersTotal] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.users)
-      .where(isNull(schema.users.deletedAt));
+      .where(canManageUsers ? isNull(schema.users.deletedAt) : sql`1 = 0`);
     const [activeUsers] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.users)
-      .where(and(eq(schema.users.status, 'ACTIVE'), isNull(schema.users.deletedAt)));
+      .where(canManageUsers ? and(eq(schema.users.status, 'ACTIVE'), isNull(schema.users.deletedAt)) : sql`1 = 0`);
     const [administratorUsers] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.users)
-      .where(and(eq(schema.users.role, DASHBOARD_ROLES.PLATFORM_ADMIN), isNull(schema.users.deletedAt)));
+      .where(canManageUsers ? and(eq(schema.users.role, DASHBOARD_ROLES.PLATFORM_ADMIN), isNull(schema.users.deletedAt)) : sql`1 = 0`);
+    const [pendingUserVerification] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.users)
+      .where(canManageUsers
+        ? and(eq(schema.users.emailVerified, false), isNull(schema.users.deletedAt))
+        : sql`1 = 0`);
     const [failedLoginAttempts] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.loginAttempts)
-      .where(and(
+      .where(canViewSystemHealth ? and(
         eq(schema.loginAttempts.success, false),
         sql`${schema.loginAttempts.attemptedAt} >= ${new Date(Date.now() - 24 * 60 * 60 * 1000)}`,
-      ));
+      ) : sql`1 = 0`);
     const [activeCoordinators] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.users)
-      .where(and(
+      .where(canManageUsers ? and(
         eq(schema.users.role, DASHBOARD_ROLES.COMMUNITY_COORDINATOR),
         eq(schema.users.status, 'ACTIVE'),
         isNull(schema.users.deletedAt),
-      ));
+      ) : sql`1 = 0`);
     const regionScoped = isRegionScopedRole(req.user!.role);
     const caseRegionFilter = regionScoped
       ? eq(schema.communityLocations.regionName, req.user!.region || '')
@@ -230,26 +390,23 @@ router.get(
       .select({ count: sql<number>`count(distinct ${schema.humanitarianCases.id})` })
       .from(schema.humanitarianCases)
       .innerJoin(schema.communityLocations, eq(schema.humanitarianCases.locationId, schema.communityLocations.id))
-      .where(and(
+      .where(canReviewCases ? and(
         eq(schema.humanitarianCases.status, 'VERIFIED'),
         isNull(schema.humanitarianCases.deletedAt),
         caseRegionFilter,
-      ));
+      ) : sql`1 = 0`);
     const [pendingCases] = await db
       .select({ count: sql<number>`count(distinct ${schema.humanitarianCases.id})` })
       .from(schema.humanitarianCases)
       .innerJoin(schema.communityLocations, eq(schema.humanitarianCases.locationId, schema.communityLocations.id))
-      .where(and(
+      .where(canReviewCases ? and(
         sql`${schema.humanitarianCases.status} IN ('SUBMITTED', 'UNDER_REVIEW', 'INFO_REQUESTED')`,
         isNull(schema.humanitarianCases.deletedAt),
         caseRegionFilter,
-      ));
+      ) : sql`1 = 0`);
     const dashboardCampaignRows = hasPermission(req.user!.role, 'admin:campaigns:manage')
       ? await db.select({
           id: schema.campaigns.id,
-          title: schema.campaigns.title,
-          targetAmount: schema.campaigns.targetAmount,
-          raisedAmount: schema.campaigns.raisedAmount,
           status: schema.campaigns.status,
           createdBy: schema.campaigns.createdBy,
         }).from(schema.campaigns)
@@ -274,38 +431,131 @@ router.get(
       : dashboardCampaignRows;
     const activeCampaigns = { count: visibleDashboardCampaigns.filter((campaign) => campaign.status === 'ACTIVE').length };
     const completedCampaigns = { count: visibleDashboardCampaigns.filter((campaign) => campaign.status === 'COMPLETED').length };
-    const [confirmedDonations] = await db
+    const confirmedDonationsByCurrency = canReconcileDonations ? await db
       .select({
+        currency: schema.donations.currency,
         count: sql<number>`count(*)`,
-        totalUsd: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
+        total: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
       })
       .from(schema.donations)
-      .where(eq(schema.donations.status, 'CONFIRMED'));
+      .where(and(
+        eq(schema.donations.status, 'CONFIRMED'),
+        isNotNull(schema.donations.confirmedAt),
+      ))
+      .groupBy(schema.donations.currency) : [];
     const [distributedFunds] = await db
       .select({ totalUsd: sql<number>`coalesce(sum(${schema.assistanceDistributions.amountUsd}), 0)` })
-      .from(schema.assistanceDistributions);
+      .from(schema.assistanceDistributions)
+      .where(canReconcileDonations ? sql`1 = 1` : sql`1 = 0`);
+    const [confirmedDistributionCount] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.assistanceDistributions)
+      .where(canReconcileDonations ? sql`1 = 1` : sql`1 = 0`);
+    const [pendingCommunityComments] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.communityComments)
+      .where(hasPermission(req.user!.role, 'admin:stories:moderate')
+        ? eq(schema.communityComments.status, 'PENDING')
+        : sql`1 = 0`);
+    const [publishedStories] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.stories)
+      .where(canModerateStories ? and(
+        eq(schema.stories.status, 'PUBLISHED'),
+        isNotNull(schema.stories.publishedAt),
+        isNull(schema.stories.deletedAt),
+        canModerateStories && req.user!.role === DASHBOARD_ROLES.STORY_MODERATOR
+          ? eq(schema.stories.regionName, req.user!.region || '')
+          : undefined,
+      ) : sql`1 = 0`);
     const [outstandingRequests] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.assistanceRequests)
-      .where(sql`${schema.assistanceRequests.status} IN ('SUBMITTED', 'UNDER_REVIEW')`);
+      .where(canManageAssistance ? sql`${schema.assistanceRequests.status} IN ('SUBMITTED', 'UNDER_REVIEW')` : sql`1 = 0`);
     const [storiesAwaitingModeration] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.stories)
-      .where(and(
+      .where(canModerateStories ? and(
         sql`${schema.stories.status} IN ('SUBMITTED', 'UNDER_REVIEW')`,
         isNull(schema.stories.deletedAt),
         req.user!.role === DASHBOARD_ROLES.STORY_MODERATOR
           ? eq(schema.stories.regionName, req.user!.region || '')
           : undefined,
-      ));
+      ) : sql`1 = 0`);
     const [pendingBankTransfers] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.bankTransferRecords)
-      .where(eq(schema.bankTransferRecords.status, 'PENDING_REVIEW'));
+      .where(canReconcileDonations ? eq(schema.bankTransferRecords.status, 'PENDING_REVIEW') : sql`1 = 0`);
+    const [pendingContributionsVerification] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.externalContributionRecords)
+      .where(canReconcileDonations
+        ? eq(schema.externalContributionRecords.status, 'PENDING_REVIEW')
+        : sql`1 = 0`);
+    const [pendingSupportContributions] = await db.select({ count: sql<number>`count(*)` })
+      .from(schema.supportContributions)
+      .where(canReconcileDonations
+        ? sql`${schema.supportContributions.status} IN ('SUBMITTED', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED', 'DISPUTED')`
+        : sql`1 = 0`);
     const [openSafeguarding] = await db
       .select({ count: sql<number>`count(*)` })
       .from(schema.safeguardingReports)
-      .where(sql`${schema.safeguardingReports.status} IN ('OPEN', 'IN_REVIEW')`);
+      .where(canManageSafeguarding
+        ? sql`${schema.safeguardingReports.status} IN ('OPEN', 'IN_REVIEW')`
+        : sql`1 = 0`);
+
+    const monthExpression = getDbDiagnostics().dialect === 'mysql'
+      ? (column: typeof schema.donations.confirmedAt) => sql<string>`DATE_FORMAT(${column}, '%Y-%m')`
+      : (column: typeof schema.donations.confirmedAt) => sql<string>`strftime('%Y-%m', ${column})`;
+    const contributionMonth = monthExpression(schema.donations.confirmedAt);
+    const distributionMonth = getDbDiagnostics().dialect === 'mysql'
+      ? sql<string>`DATE_FORMAT(${schema.assistanceDistributions.distributedAt}, '%Y-%m')`
+      : sql<string>`strftime('%Y-%m', ${schema.assistanceDistributions.distributedAt})`;
+    const storyMonth = getDbDiagnostics().dialect === 'mysql'
+      ? sql<string>`DATE_FORMAT(${schema.stories.publishedAt}, '%Y-%m')`
+      : sql<string>`strftime('%Y-%m', ${schema.stories.publishedAt})`;
+    const [contributionActivity, distributionActivity, storyActivity] = await Promise.all([
+      canReconcileDonations ? db.select({
+        month: contributionMonth,
+        count: sql<number>`count(*)`,
+      }).from(schema.donations).where(and(
+        eq(schema.donations.status, 'CONFIRMED'),
+        isNotNull(schema.donations.confirmedAt),
+        gte(schema.donations.confirmedAt, activityStart),
+        lte(schema.donations.confirmedAt, activityEnd),
+      )).groupBy(contributionMonth) : Promise.resolve([]),
+      canReconcileDonations ? db.select({
+        month: distributionMonth,
+        count: sql<number>`count(*)`,
+      }).from(schema.assistanceDistributions).where(and(
+        gte(schema.assistanceDistributions.distributedAt, activityStart),
+        lte(schema.assistanceDistributions.distributedAt, activityEnd),
+      )).groupBy(distributionMonth) : Promise.resolve([]),
+      canModerateStories ? db.select({
+        month: storyMonth,
+        count: sql<number>`count(*)`,
+      }).from(schema.stories).where(and(
+        eq(schema.stories.status, 'PUBLISHED'),
+        isNotNull(schema.stories.publishedAt),
+        isNull(schema.stories.deletedAt),
+        gte(schema.stories.publishedAt, activityStart),
+        lte(schema.stories.publishedAt, activityEnd),
+        req.user!.role === DASHBOARD_ROLES.STORY_MODERATOR
+          ? eq(schema.stories.regionName, req.user!.region || '')
+          : undefined,
+      )).groupBy(storyMonth) : Promise.resolve([]),
+    ]);
+    const activityByMonth = new Map<string, { month: string; verifiedContributions: number; confirmedDistributions: number; publishedStories: number }>();
+    const activityFor = (month: string) => {
+      const existing = activityByMonth.get(month) || {
+        month,
+        verifiedContributions: 0,
+        confirmedDistributions: 0,
+        publishedStories: 0,
+      };
+      activityByMonth.set(month, existing);
+      return existing;
+    };
+    for (const row of contributionActivity) if (row.month) activityFor(row.month).verifiedContributions = Number(row.count);
+    for (const row of distributionActivity) if (row.month) activityFor(row.month).confirmedDistributions = Number(row.count);
+    for (const row of storyActivity) if (row.month) activityFor(row.month).publishedStories = Number(row.count);
+    const monthlyActivity = [...activityByMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
 
     const recentAudit = hasPermission(req.user!.role, 'admin:audit:read') ? await db
       .select({
@@ -320,8 +570,6 @@ router.get(
       .orderBy(desc(schema.auditLogs.createdAt))
       .limit(10) : [];
 
-    const campaignPerformance = visibleDashboardCampaigns.slice(0, 6);
-
     const caseStatusBreakdown = hasPermission(req.user!.role, 'admin:cases:review') ? await db
       .select({
         status: schema.humanitarianCases.status,
@@ -332,7 +580,6 @@ router.get(
       .where(and(isNull(schema.humanitarianCases.deletedAt), caseRegionFilter))
       .groupBy(schema.humanitarianCases.status) : [];
 
-    const canViewSystemHealth = hasPermission(req.user!.role, 'admin:settings:manage');
     let systemHealth: {
       api: string;
       database: string;
@@ -361,13 +608,6 @@ router.get(
         checkedAt: new Date().toISOString(),
       };
     }
-    const canManageUsers = hasPermission(req.user!.role, 'admin:users:manage');
-    const canReviewCases = hasPermission(req.user!.role, 'admin:cases:review');
-    const canManageCampaigns = hasPermission(req.user!.role, 'admin:campaigns:manage');
-    const canModerateStories = hasPermission(req.user!.role, 'admin:stories:moderate');
-    const canReconcileDonations = hasPermission(req.user!.role, 'admin:donations:reconcile');
-    const canManageAssistance = hasPermission(req.user!.role, 'admin:assistance:manage');
-    const canManageSafeguarding = hasPermission(req.user!.role, 'admin:safeguarding:manage');
     return res.json({
       success: true,
       message: 'Executive dashboard loaded',
@@ -379,26 +619,38 @@ router.get(
             ? Math.max(0, Number(usersTotal?.count || 0) - Number(activeUsers?.count || 0))
             : 0,
           administratorUsers: canManageUsers ? Number(administratorUsers?.count || 0) : 0,
+          pendingUserVerification: canManageUsers ? Number(pendingUserVerification?.count || 0) : 0,
           failedLoginAttempts24h: canViewSystemHealth ? Number(failedLoginAttempts?.count || 0) : 0,
           activeCoordinators: canManageUsers ? Number(activeCoordinators?.count || 0) : 0,
           verifiedCases: canReviewCases ? Number(verifiedCases?.count || 0) : 0,
           pendingCases: canReviewCases ? Number(pendingCases?.count || 0) : 0,
           storiesAwaitingModeration: canModerateStories ? Number(storiesAwaitingModeration?.count || 0) : 0,
           pendingBankTransfers: canReconcileDonations ? Number(pendingBankTransfers?.count || 0) : 0,
+          pendingContributionsVerification: canReconcileDonations ? Number(pendingContributionsVerification?.count || 0) : 0,
+          pendingSupportContributions: canReconcileDonations ? Number(pendingSupportContributions?.count || 0) : 0,
           activeCampaigns: canManageCampaigns ? Number(activeCampaigns?.count || 0) : 0,
           completedCampaigns: canManageCampaigns ? Number(completedCampaigns?.count || 0) : 0,
-          confirmedDonationsCount: canReconcileDonations ? Number(confirmedDonations?.count || 0) : 0,
-          confirmedDonationsUsd: canReconcileDonations ? Number(confirmedDonations?.totalUsd || 0) : 0,
+          confirmedDonationsCount: canReconcileDonations
+            ? confirmedDonationsByCurrency.reduce((total, row) => total + Number(row.count), 0)
+            : 0,
+          confirmedDonationsByCurrency: canReconcileDonations ? confirmedDonationsByCurrency.map((row) => ({
+            currency: row.currency,
+            count: Number(row.count),
+            total: Number(row.total),
+          })) : [],
+          confirmedDonationsUsd: canReconcileDonations
+            ? Number(confirmedDonationsByCurrency.find((row) => row.currency === 'USD')?.total || 0)
+            : 0,
+          confirmedDistributionCount: canReconcileDonations ? Number(confirmedDistributionCount?.count || 0) : 0,
           totalFundsDistributedUsd: canReconcileDonations ? Number(distributedFunds?.totalUsd || 0) : 0,
           outstandingAssistanceRequests: canManageAssistance ? Number(outstandingRequests?.count || 0) : 0,
           openSafeguardingAlerts: canManageSafeguarding ? Number(openSafeguarding?.count || 0) : 0,
+          pendingCommunityComments: hasPermission(req.user!.role, 'admin:stories:moderate') ? Number(pendingCommunityComments?.count || 0) : 0,
+          publishedStories: canModerateStories ? Number(publishedStories?.count || 0) : 0,
         },
         systemHealth,
-        campaignPerformance: campaignPerformance.map((campaign) => ({
-          ...campaign,
-          targetAmount: Number(campaign.targetAmount),
-          raisedAmount: Number(campaign.raisedAmount),
-        })),
+        activityRange: { from: activityStartDate.toISOString().slice(0, 10), to: activityEndDate.toISOString().slice(0, 10) },
+        monthlyActivity,
         caseStatusBreakdown: caseStatusBreakdown.map((status) => ({
           ...status,
           count: Number(status.count),
@@ -715,7 +967,7 @@ router.patch(
       userId,
       eventType: 'ACCOUNT_STATUS_CHANGED',
       title: `Account Status: ${status}`,
-      message: `Your HumanityBridge account status was updated to ${status} by Platform Administration.`,
+      message: `Your HumanityBridge SS account status was updated to ${status} by Platform Administration.`,
     });
 
     await writeAuditLog({
@@ -761,7 +1013,7 @@ router.patch('/users/:id/role', asyncHandler(async (req: AuthenticatedRequest, r
   await createNotification({
     userId,
     eventType: 'ACCOUNT_ROLE_CHANGED',
-    title: 'Your HumanityBridge role has changed',
+    title: 'Your HumanityBridge SS role has changed',
     message: `Your account role is now ${ROLE_DISPLAY_NAMES[role as keyof typeof ROLE_DISPLAY_NAMES]}. Sign in again to continue.`,
   });
   await writeAuditLog({
@@ -1110,6 +1362,7 @@ router.post(
   '/stories',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const parsed = createStorySchema.parse(req.body);
+    const consentExpiresAt = parseOptionalTimestamp(parsed.consentExpiresAt, 'Consent expiry');
     const [category] = await db.select({ id: schema.storyCategories.id })
       .from(schema.storyCategories).where(eq(schema.storyCategories.id, parsed.categoryId)).limit(1);
     if (!category) throw new AppError(400, 'Select an existing story category');
@@ -1121,8 +1374,10 @@ router.post(
       ? await validateStoryImageUrl(parsed.coverImageUrl)
       : null;
     const coverAltText = String(parsed.coverAltText || '').trim();
-    if (coverImageUrl && (coverAltText.length < 3 || coverAltText.length > 255)) {
-      throw new AppError(400, 'Add descriptive alternative text for the featured image');
+    const coverAltLetterCount = Array.from(coverAltText)
+      .filter((character) => character.toLowerCase() !== character.toUpperCase()).length;
+    if (coverImageUrl && (coverAltText.length < 10 || coverAltText.length > 255 || coverAltLetterCount < 3)) {
+      throw new AppError(400, 'Add meaningful alternative text (at least 10 characters) for the featured image');
     }
     const media = await Promise.all(mediaInput.map(async (image) => ({
       url: await validateStoryImageUrl(image.url),
@@ -1130,9 +1385,15 @@ router.post(
       caption: image.caption,
     })));
 
-    if (parsed.isMinorSubject && !parsed.guardianConsentRecorded) {
-      throw new AppError(400, 'Minor-related stories require documented guardian consent');
-    }
+    const consentEvidenceMediaId = await validateStoryConsentEvidence(
+      parsed.consentEvidenceMediaId,
+      req.user!.id,
+    );
+    assertSubmissionConsent({
+      ...parsed,
+      consentEvidenceMediaId: consentEvidenceMediaId || undefined,
+      hasMedia: Boolean(coverImageUrl || media.length),
+    });
 
     const ts = nowUtc();
     const slug = parsed.slug ? parsed.slug : slugify(parsed.title);
@@ -1175,7 +1436,8 @@ router.post(
         consentIdentity: parsed.anonymousPublication ? false : parsed.consentIdentity,
         guardianConsentRecorded: parsed.guardianConsentRecorded,
         consentReference: parsed.consentReference || null,
-        consentExpiresAt: parsed.consentExpiresAt ? parsed.consentExpiresAt : null,
+        consentEvidenceMediaId,
+        consentExpiresAt: toDatabaseTimestamp(consentExpiresAt),
         recordedAt: ts,
       });
       await tx.insert(schema.consentRecords).values({
@@ -1232,6 +1494,7 @@ router.patch(
     }
 
     const parsed = createStorySchema.parse(req.body);
+    const consentExpiresAt = parseOptionalTimestamp(parsed.consentExpiresAt, 'Consent expiry');
     const [category] = await db.select({ id: schema.storyCategories.id })
       .from(schema.storyCategories).where(eq(schema.storyCategories.id, parsed.categoryId)).limit(1);
     if (!category) throw new AppError(400, 'Select an existing story category');
@@ -1243,17 +1506,30 @@ router.patch(
       ? await validateStoryImageUrl(parsed.coverImageUrl)
       : null;
     const coverAltText = String(parsed.coverAltText || '').trim();
-    if (coverImageUrl && (coverAltText.length < 3 || coverAltText.length > 255)) {
-      throw new AppError(400, 'Add descriptive alternative text for the featured image');
+    const coverAltLetterCount = Array.from(coverAltText)
+      .filter((character) => character.toLowerCase() !== character.toUpperCase()).length;
+    if (coverImageUrl && (coverAltText.length < 10 || coverAltText.length > 255 || coverAltLetterCount < 3)) {
+      throw new AppError(400, 'Add meaningful alternative text (at least 10 characters) for the featured image');
     }
     const media = await Promise.all(mediaInput.map(async (image) => ({
       url: await validateStoryImageUrl(image.url),
       altText: image.altText,
       caption: image.caption,
     })));
-    if (parsed.isMinorSubject && !parsed.guardianConsentRecorded) {
-      throw new AppError(400, 'Minor-related stories require documented guardian consent');
-    }
+    const [existingConsent] = await db.select().from(schema.storyConsents)
+      .where(eq(schema.storyConsents.storyId, storyId)).limit(1);
+    const requestedEvidenceMediaId = parsed.consentEvidenceMediaId ?? existingConsent?.consentEvidenceMediaId ?? undefined;
+    const consentEvidenceMediaId = await validateStoryConsentEvidence(
+      requestedEvidenceMediaId,
+      req.user!.id,
+      storyId,
+      existingConsent?.consentEvidenceMediaId,
+    );
+    assertSubmissionConsent({
+      ...parsed,
+      consentEvidenceMediaId: consentEvidenceMediaId || undefined,
+      hasMedia: Boolean(coverImageUrl || media.length),
+    });
 
     const ts = nowUtc();
     const nextSlug = parsed.slug && parsed.slug !== story.slug ? parsed.slug : story.slug;
@@ -1322,7 +1598,15 @@ router.patch(
           consentIdentity: parsed.anonymousPublication ? false : parsed.consentIdentity,
           guardianConsentRecorded: parsed.guardianConsentRecorded,
           consentReference: parsed.consentReference || null,
-          consentExpiresAt: parsed.consentExpiresAt ? parsed.consentExpiresAt : null,
+          consentEvidenceMediaId,
+          consentExpiresAt: toDatabaseTimestamp(consentExpiresAt),
+          consentVerifiedBy: null,
+          consentVerifiedAt: null,
+          identityTextReviewed: false,
+          identityMediaReviewed: false,
+          identityDetailsReviewed: false,
+          identityProtectionReviewedBy: null,
+          identityProtectionReviewedAt: null,
           withdrawnAt: null,
           recordedAt: ts,
         }).where(eq(schema.storyConsents.id, currentConsent.id));
@@ -1334,7 +1618,8 @@ router.patch(
           consentIdentity: parsed.anonymousPublication ? false : parsed.consentIdentity,
           guardianConsentRecorded: parsed.guardianConsentRecorded,
           consentReference: parsed.consentReference || null,
-          consentExpiresAt: parsed.consentExpiresAt ? parsed.consentExpiresAt : null,
+          consentEvidenceMediaId,
+          consentExpiresAt: toDatabaseTimestamp(consentExpiresAt),
           recordedAt: ts,
         });
       }
@@ -1370,7 +1655,64 @@ router.patch(
 router.get(
   '/stories',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
-    const rows = await db
+    const rawStatus = String(req.query.status || '').trim().toUpperCase();
+    if (rawStatus && rawStatus !== 'ALL' && rawStatus !== 'PENDING' &&
+      !STORY_STATUSES.includes(rawStatus as (typeof STORY_STATUSES)[number])) {
+      throw new AppError(400, 'Invalid story status filter.');
+    }
+    const search = String(req.query.search || '').trim().slice(0, 120);
+    const wantsPagination = req.query.page !== undefined || req.query.pageSize !== undefined ||
+      req.query.search !== undefined || req.query.status !== undefined;
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, Number.parseInt(String(req.query.pageSize || '20'), 10) || 20));
+    const regionFilter = isRegionScopedRole(req.user!.role)
+      ? eq(schema.stories.regionName, req.user!.region || '')
+      : undefined;
+    const selectedStatus = rawStatus === 'PENDING'
+      ? inArray(schema.stories.status, ['SUBMITTED', 'UNDER_REVIEW', 'REVISION_REQUESTED'])
+      : rawStatus && rawStatus !== 'ALL'
+        ? eq(schema.stories.status, rawStatus)
+        : undefined;
+    const searchFilter = search
+      ? or(
+          like(schema.stories.title, `%${search}%`),
+          like(schema.stories.regionName, `%${search}%`),
+          like(schema.storyCategories.name, `%${search}%`),
+          like(schema.userProfiles.displayName, `%${search}%`),
+        )
+      : undefined;
+    const consentReviewOnly = String(req.query.consentReviewRequired || '') === 'true';
+    const consentReviewCondition = or(
+      isNull(schema.storyConsents.id),
+      eq(schema.storyConsents.consentStory, false),
+      isNull(schema.storyConsents.consentReference),
+      sql`length(trim(${schema.storyConsents.consentReference})) = 0`,
+      isNull(schema.storyConsents.consentEvidenceMediaId),
+      isNull(schema.storyConsents.consentVerifiedBy),
+      isNull(schema.storyConsents.consentVerifiedAt),
+      and(isNotNull(schema.storyConsents.consentExpiresAt), lte(schema.storyConsents.consentExpiresAt, nowUtc())),
+      isNotNull(schema.storyConsents.withdrawnAt),
+      and(eq(schema.stories.isMinorSubject, true), eq(schema.storyConsents.guardianConsentRecorded, false)),
+      and(
+        or(isNotNull(schema.stories.coverImageUrl), exists(db.select({ value: sql<number>`1` })
+          .from(schema.storyMedia).where(eq(schema.storyMedia.storyId, schema.stories.id)))),
+        eq(schema.storyConsents.consentMedia, false),
+      ),
+      and(eq(schema.stories.anonymousPublication, false), eq(schema.storyConsents.consentIdentity, false)),
+      eq(schema.storyConsents.identityTextReviewed, false),
+      eq(schema.storyConsents.identityMediaReviewed, false),
+      eq(schema.storyConsents.identityDetailsReviewed, false),
+      isNull(schema.storyConsents.identityProtectionReviewedBy),
+      isNull(schema.storyConsents.identityProtectionReviewedAt),
+    );
+    const listCondition = and(
+      isNull(schema.stories.deletedAt),
+      regionFilter,
+      selectedStatus,
+      searchFilter,
+      consentReviewOnly ? consentReviewCondition : undefined,
+    );
+    const listQuery = db
       .select({
         id: schema.stories.id,
         slug: schema.stories.slug,
@@ -1392,6 +1734,7 @@ router.get(
         status: schema.stories.status,
         publishedAt: schema.stories.publishedAt,
         createdAt: schema.stories.createdAt,
+        creatorUserId: schema.stories.authorId,
         categoryName: schema.storyCategories.name,
         authorName: schema.userProfiles.displayName,
         consentStory: schema.storyConsents.consentStory,
@@ -1402,16 +1745,67 @@ router.get(
         consentVerifiedBy: schema.storyConsents.consentVerifiedBy,
         consentVerifiedAt: schema.storyConsents.consentVerifiedAt,
         consentExpiresAt: schema.storyConsents.consentExpiresAt,
+        hasConsentEvidence: isNotNull(schema.storyConsents.consentEvidenceMediaId),
+        consentEvidenceMediaId: hasPermission(req.user!.role, 'admin:safeguarding:manage')
+          ? schema.storyConsents.consentEvidenceMediaId
+          : sql<null>`null`,
+        identityTextReviewed: schema.storyConsents.identityTextReviewed,
+        identityMediaReviewed: schema.storyConsents.identityMediaReviewed,
+        identityDetailsReviewed: schema.storyConsents.identityDetailsReviewed,
+        identityProtectionReviewedBy: schema.storyConsents.identityProtectionReviewedBy,
+        identityProtectionReviewedAt: schema.storyConsents.identityProtectionReviewedAt,
         withdrawnAt: schema.storyConsents.withdrawnAt,
       })
       .from(schema.stories)
       .innerJoin(schema.storyCategories, eq(schema.stories.categoryId, schema.storyCategories.id))
       .leftJoin(schema.userProfiles, eq(schema.stories.authorId, schema.userProfiles.userId))
       .leftJoin(schema.storyConsents, eq(schema.stories.id, schema.storyConsents.storyId))
-      .where(isRegionScopedRole(req.user!.role)
-        ? and(isNull(schema.stories.deletedAt), eq(schema.stories.regionName, req.user!.region || ''))
-        : isNull(schema.stories.deletedAt))
+      .where(listCondition)
       .orderBy(desc(schema.stories.updatedAt));
+    const rows = wantsPagination
+      ? await listQuery.limit(pageSize).offset((page - 1) * pageSize)
+      : await listQuery;
+
+    const countCondition = and(isNull(schema.stories.deletedAt), regionFilter);
+    const groupedStatuses = await db.select({
+      status: schema.stories.status,
+      count: sql<number>`count(*)`,
+    }).from(schema.stories).where(countCondition).groupBy(schema.stories.status);
+    const countForStatus = (status: string) =>
+      Number(groupedStatuses.find((row) => row.status === status)?.count || 0);
+    const stats: {
+      totalStories: number;
+      drafts: number;
+      pendingReview: number;
+      approved: number;
+      published: number;
+      consentReviewRequired: number;
+    } = {
+      totalStories: groupedStatuses.reduce((total, row) => total + Number(row.count), 0),
+      drafts: countForStatus('DRAFT'),
+      pendingReview: groupedStatuses
+        .filter((row) => ['SUBMITTED', 'UNDER_REVIEW', 'REVISION_REQUESTED'].includes(row.status))
+        .reduce((total, row) => total + Number(row.count), 0),
+      approved: countForStatus('APPROVED'),
+      published: countForStatus('PUBLISHED'),
+      consentReviewRequired: 0,
+    };
+    const [consentReviewRows] = await db.select({
+      count: sql<number>`count(distinct ${schema.stories.id})`,
+    }).from(schema.stories)
+      .leftJoin(schema.storyConsents, eq(schema.stories.id, schema.storyConsents.storyId))
+      .where(and(countCondition, consentReviewCondition));
+    stats.consentReviewRequired = Number(consentReviewRows?.count || 0);
+    let totalFiltered = rows.length;
+    if (wantsPagination) {
+      const [filteredCount] = await db.select({ count: sql<number>`count(distinct ${schema.stories.id})` })
+        .from(schema.stories)
+        .innerJoin(schema.storyCategories, eq(schema.stories.categoryId, schema.storyCategories.id))
+        .leftJoin(schema.userProfiles, eq(schema.stories.authorId, schema.userProfiles.userId))
+        .leftJoin(schema.storyConsents, eq(schema.stories.id, schema.storyConsents.storyId))
+        .where(listCondition);
+      totalFiltered = Number(filteredCount?.count || 0);
+    }
 
     const reviews = rows.length
       ? await db.select({
@@ -1426,7 +1820,7 @@ router.get(
           .orderBy(desc(schema.storyReviews.reviewedAt))
       : [];
     const storyIds = rows.map((story) => story.id);
-    const [mediaRows, versionRows, assignmentRows, commentRows] = storyIds.length
+    const [mediaRows, versionRows, assignmentRows, commentRows, publicationRows] = storyIds.length
       ? await Promise.all([
           db.select({
             storyId: schema.storyMedia.storyId,
@@ -1460,25 +1854,224 @@ router.get(
             .leftJoin(schema.userProfiles, eq(schema.storyComments.authorId, schema.userProfiles.userId))
             .where(inArray(schema.storyComments.storyId, storyIds))
             .orderBy(desc(schema.storyComments.createdAt)),
+          db.select({
+            storyId: schema.storyPublications.storyId,
+            publishedBy: schema.storyPublications.publishedBy,
+            publishedByName: schema.userProfiles.displayName,
+            scheduledFor: schema.storyPublications.scheduledFor,
+            publishedAt: schema.storyPublications.publishedAt,
+          }).from(schema.storyPublications)
+            .leftJoin(schema.userProfiles, eq(schema.storyPublications.publishedBy, schema.userProfiles.userId))
+            .where(inArray(schema.storyPublications.storyId, storyIds))
+            .orderBy(desc(schema.storyPublications.publishedAt)),
         ])
-      : [[], [], [], []];
+      : [[], [], [], [], []];
+    const consentReviewerIds = [...new Set(rows.flatMap((story) => [
+      story.consentVerifiedBy,
+      story.identityProtectionReviewedBy,
+    ]).filter((id): id is number => id !== null))];
+    const consentReviewerProfiles = consentReviewerIds.length
+      ? await db.select({
+          userId: schema.userProfiles.userId,
+          displayName: schema.userProfiles.displayName,
+        }).from(schema.userProfiles).where(inArray(schema.userProfiles.userId, consentReviewerIds))
+      : [];
     return res.json({
       success: true,
       message: 'Stories loaded for moderation',
       data: rows.map((story) => ({
         ...story,
+        consentVerifiedByName: consentReviewerProfiles.find((profile) => profile.userId === story.consentVerifiedBy)?.displayName || null,
+        identityProtectionReviewedByName: consentReviewerProfiles
+          .find((profile) => profile.userId === story.identityProtectionReviewedBy)?.displayName || null,
+        consentVerificationStatus: !story.consentStory || story.withdrawnAt
+          ? 'MISSING'
+          : story.consentExpiresAt && new Date(String(story.consentExpiresAt)).getTime() <= Date.now()
+            ? 'EXPIRED'
+            : story.consentVerifiedBy && story.consentVerifiedAt && story.hasConsentEvidence
+              ? 'VERIFIED'
+              : 'PENDING',
         reviewHistory: reviews.filter((review) => review.storyId === story.id),
         media: mediaRows.filter((item) => item.storyId === story.id),
         versionCount: versionRows.filter((version) => version.storyId === story.id).length,
         assignments: assignmentRows.filter((item) => item.storyId === story.id),
         comments: commentRows.filter((item) => item.storyId === story.id),
+        publicationHistory: publicationRows.filter((item) => item.storyId === story.id),
         tags: story.tagsJson ? (() => {
           try { return JSON.parse(story.tagsJson) as string[]; } catch { return []; }
         })() : [],
       })),
+      meta: {
+        stats,
+        pagination: {
+          page,
+          pageSize,
+          total: totalFiltered,
+          totalPages: wantsPagination ? Math.max(1, Math.ceil(totalFiltered / pageSize)) : 1,
+        },
+      },
     });
   }),
 );
+
+router.get('/stories/reviewers', asyncHandler(async (_req, res) => {
+  const reviewers = await db.select({
+    id: schema.users.id,
+    role: schema.users.role,
+    displayName: schema.userProfiles.displayName,
+    region: schema.userProfiles.region,
+  }).from(schema.users)
+    .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId))
+    .where(and(
+      inArray(schema.users.role, [
+        DASHBOARD_ROLES.STORY_MODERATOR,
+        DASHBOARD_ROLES.EDITOR,
+        DASHBOARD_ROLES.REVIEWER,
+        DASHBOARD_ROLES.SAFEGUARDING_OFFICER,
+        DASHBOARD_ROLES.PUBLISHER,
+        DASHBOARD_ROLES.PLATFORM_ADMIN,
+      ]),
+      eq(schema.users.status, 'ACTIVE'),
+      isNull(schema.users.deletedAt),
+    ))
+    .orderBy(schema.userProfiles.displayName);
+  return res.json({
+    success: true,
+    message: 'Active editorial reviewers loaded.',
+    data: reviewers,
+  });
+}));
+
+router.patch('/stories/:id/consent/verify', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  if (!hasPermission(req.user!.role, 'admin:safeguarding:manage')) {
+    throw new AppError(403, 'Safeguarding permission is required to verify consent.');
+  }
+  const storyId = Number(req.params.id);
+  const notes = String(req.body?.verificationNotes || '').trim();
+  if (!Number.isSafeInteger(storyId) || storyId < 1 || notes.length < 8 || notes.length > 2000) {
+    throw new AppError(400, 'Provide a valid story and at least 8 characters of consent verification notes.');
+  }
+  await assertStoryRegionAccess(req.user!, storyId);
+  const [story] = await db.select().from(schema.stories)
+    .where(and(eq(schema.stories.id, storyId), isNull(schema.stories.deletedAt))).limit(1);
+  if (!story) throw new AppError(404, 'Story not found.');
+  if (story.authorId === req.user!.id) {
+    throw new AppError(403, 'A story author cannot independently verify its consent.');
+  }
+  const [consent] = await db.select().from(schema.storyConsents)
+    .where(eq(schema.storyConsents.storyId, storyId)).limit(1);
+  if (!consent?.consentStory || !consent.consentReference?.trim() || !consent.consentEvidenceMediaId ||
+    consent.withdrawnAt) {
+    throw new AppError(409, 'Active consent, a documentation reference, and private evidence are required before verification.');
+  }
+  const [evidence] = await db.select({
+    id: schema.mediaFiles.id,
+    storageScope: schema.mediaFiles.storageScope,
+  }).from(schema.mediaFiles)
+    .where(eq(schema.mediaFiles.id, consent.consentEvidenceMediaId)).limit(1);
+  if (!evidence || evidence.storageScope !== 'PRIVATE_STORY_CONSENT') {
+    throw new AppError(409, 'The linked consent evidence is not securely stored.');
+  }
+  if (consent.consentExpiresAt && new Date(String(consent.consentExpiresAt)).getTime() <= Date.now()) {
+    throw new AppError(409, 'Expired consent cannot be verified. Upload current documentation first.');
+  }
+  if (story.isMinorSubject && !consent.guardianConsentRecorded) {
+    throw new AppError(409, 'Guardian consent is required before verifying a minor-related story.');
+  }
+  const [galleryImage] = await db.select({ id: schema.storyMedia.id })
+    .from(schema.storyMedia).where(eq(schema.storyMedia.storyId, storyId)).limit(1);
+  if ((story.coverImageUrl || galleryImage) && !consent.consentMedia) {
+    throw new AppError(409, 'Media consent must be documented before verifying a story with images.');
+  }
+  if (!story.anonymousPublication && !consent.consentIdentity) {
+    throw new AppError(409, 'Identity consent is required for named publication.');
+  }
+  const ts = nowUtc();
+  await db.transaction(async (tx) => {
+    await tx.update(schema.storyConsents).set({
+      consentVerifiedBy: req.user!.id,
+      consentVerifiedAt: ts,
+    }).where(eq(schema.storyConsents.id, consent.id));
+    if (story.status === 'PUBLISHED') {
+      await tx.update(schema.stories).set({
+        status: 'UNPUBLISHED',
+        publishedAt: null,
+        updatedAt: ts,
+      }).where(eq(schema.stories.id, storyId));
+    }
+    await tx.insert(schema.storyReviews).values({
+      storyId,
+      reviewerId: req.user!.id,
+      decision: 'CONSENT_VERIFIED',
+      editorialNotes: notes,
+      reviewedAt: ts,
+    });
+  });
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'ADMIN_STORY_CONSENT_VERIFIED',
+    resourceType: 'story',
+    resourceId: storyId,
+    details: { unpublishedForReview: story.status === 'PUBLISHED' },
+    ipAddress: req.ip,
+  });
+  return res.json({ success: true, message: 'Consent verified and recorded.', data: { storyId, verifiedAt: ts } });
+}));
+
+router.patch('/stories/:id/identity-protection/review', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  if (!hasPermission(req.user!.role, 'admin:safeguarding:manage')) {
+    throw new AppError(403, 'Safeguarding permission is required for identity-protection review.');
+  }
+  const storyId = Number(req.params.id);
+  const notes = String(req.body?.reviewNotes || '').trim();
+  const checks = req.body?.checks;
+  if (!Number.isSafeInteger(storyId) || storyId < 1 || notes.length < 8 || notes.length > 2000 ||
+    checks?.text !== true || checks?.media !== true || checks?.identifyingDetails !== true) {
+    throw new AppError(400, 'Confirm the text, images, and identifying details, and provide review notes.');
+  }
+  await assertStoryRegionAccess(req.user!, storyId);
+  const [story] = await db.select().from(schema.stories)
+    .where(and(eq(schema.stories.id, storyId), isNull(schema.stories.deletedAt))).limit(1);
+  if (!story) throw new AppError(404, 'Story not found.');
+  if (story.authorId === req.user!.id) {
+    throw new AppError(403, 'A story author cannot independently complete its identity-protection review.');
+  }
+  const ts = nowUtc();
+  await db.transaction(async (tx) => {
+    await tx.update(schema.storyConsents).set({
+      identityTextReviewed: true,
+      identityMediaReviewed: true,
+      identityDetailsReviewed: true,
+      identityProtectionReviewedBy: req.user!.id,
+      identityProtectionReviewedAt: ts,
+    }).where(eq(schema.storyConsents.storyId, storyId));
+    if (story.status === 'PUBLISHED') {
+      await tx.update(schema.stories).set({
+        status: 'UNPUBLISHED',
+        publishedAt: null,
+        updatedAt: ts,
+      }).where(eq(schema.stories.id, storyId));
+    }
+    await tx.insert(schema.storyReviews).values({
+      storyId,
+      reviewerId: req.user!.id,
+      decision: 'IDENTITY_PROTECTION_CLEARED',
+      editorialNotes: notes,
+      reviewedAt: ts,
+    });
+  });
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'ADMIN_STORY_IDENTITY_PROTECTION_REVIEWED',
+    resourceType: 'story',
+    resourceId: storyId,
+    details: { textReviewed: true, mediaReviewed: true, identifyingDetailsReviewed: true },
+    ipAddress: req.ip,
+  });
+  return res.json({ success: true, message: 'Identity-protection review recorded.', data: { storyId, reviewedAt: ts } });
+}));
 
 router.patch(
   '/stories/:id/review',
@@ -1513,50 +2106,60 @@ router.patch(
       .limit(1);
     const consent = consentRows[0];
     const allowedDecisions: Record<string, string[]> = {
-      DRAFT: ['SUBMITTED'],
-      SUBMITTED: ['UNDER_REVIEW', 'REVISION_REQUESTED', 'REJECTED'],
-      UNDER_REVIEW: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED'],
-      REVISION_REQUESTED: ['RESUBMITTED'],
-      RESUBMITTED: ['UNDER_REVIEW', 'REVISION_REQUESTED', 'REJECTED'],
-      APPROVED: ['SCHEDULED', 'PUBLISHED', 'REJECTED', 'ARCHIVED'],
+      DRAFT: ['SUBMITTED', 'ARCHIVED'],
+      SUBMITTED: ['UNDER_REVIEW', 'REVISION_REQUESTED', 'REJECTED', 'ARCHIVED'],
+      UNDER_REVIEW: ['APPROVED', 'REJECTED', 'REVISION_REQUESTED', 'ARCHIVED'],
+      REVISION_REQUESTED: ['RESUBMITTED', 'ARCHIVED'],
       SCHEDULED: ['PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'],
       PUBLISHED: ['UNPUBLISHED', 'ARCHIVED', 'WITHDRAWN'],
+      APPROVED: ['SCHEDULED', 'PUBLISHED', 'REJECTED', 'ARCHIVED'],
       UNPUBLISHED: ['RESUBMITTED', 'ARCHIVED'],
-      REJECTED: [],
+      REJECTED: ['ARCHIVED'],
       ARCHIVED: [],
       WITHDRAWN: ['ARCHIVED'],
     };
     if (!allowedDecisions[story.status]?.includes(decision)) {
       throw new AppError(409, `A story in ${story.status} cannot transition to ${decision}`);
     }
-    if (
-      ['APPROVED', 'SCHEDULED', 'PUBLISHED'].includes(decision) &&
-      story.authorId === req.user!.id &&
-      req.user!.role !== DASHBOARD_ROLES.PLATFORM_ADMIN
-    ) {
+    if (['SUBMITTED', 'RESUBMITTED'].includes(decision)) {
+      const [galleryImage] = await db.select({ id: schema.storyMedia.id })
+        .from(schema.storyMedia).where(eq(schema.storyMedia.storyId, storyId)).limit(1);
+      assertSubmissionConsent({
+        saveAsDraft: false,
+        consentStory: Boolean(consent?.consentStory),
+        consentReference: consent?.consentReference || undefined,
+        consentEvidenceMediaId: consent?.consentEvidenceMediaId || undefined,
+        consentMedia: Boolean(consent?.consentMedia),
+        hasMedia: Boolean(story.coverImageUrl || galleryImage),
+        consentIdentity: Boolean(consent?.consentIdentity),
+        anonymousPublication: story.anonymousPublication,
+        isMinorSubject: story.isMinorSubject,
+        guardianConsentRecorded: Boolean(consent?.guardianConsentRecorded),
+      });
+      await validateStoryConsentEvidence(
+        consent?.consentEvidenceMediaId || undefined,
+        req.user!.id,
+        storyId,
+        consent?.consentEvidenceMediaId,
+      );
+    }
+    if (['APPROVED', 'SCHEDULED', 'PUBLISHED'].includes(decision) && story.authorId === req.user!.id) {
       throw new AppError(403, 'A story author cannot independently approve or publish their own submission');
     }
 
-    if (decision === 'PUBLISHED') {
-      if (!consent || !consent.consentStory || consent.withdrawnAt) {
-        throw new AppError(400, 'Cannot publish a story without active narrative consent');
-      }
-      if (consent.consentExpiresAt) {
-        const expiresAt = new Date(String(consent.consentExpiresAt));
-        if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-          throw new AppError(400, 'Cannot publish a story with missing or expired consent');
-        }
-      }
-      if (story.isMinorSubject && !consent.guardianConsentRecorded) {
-        throw new AppError(400, 'Cannot publish a minor-related story without guardian consent');
-      }
-      const [media] = await db.select({ id: schema.storyMedia.id })
+    if (['SCHEDULED', 'PUBLISHED'].includes(decision)) {
+      const [galleryImage] = await db.select({ id: schema.storyMedia.id })
         .from(schema.storyMedia).where(eq(schema.storyMedia.storyId, storyId)).limit(1);
-      if ((story.coverImageUrl || media) && !consent.consentMedia) {
-        throw new AppError(400, 'Media consent is required before publishing a story with a cover image');
+      const blockers = getStoryPublicationBlockers(story, consent, Boolean(galleryImage));
+      const [evidence] = consent?.consentEvidenceMediaId
+        ? await db.select({ id: schema.mediaFiles.id, storageScope: schema.mediaFiles.storageScope })
+            .from(schema.mediaFiles).where(eq(schema.mediaFiles.id, consent.consentEvidenceMediaId)).limit(1)
+        : [];
+      if (!evidence || evidence.storageScope !== 'PRIVATE_STORY_CONSENT') {
+        blockers.push('The consent evidence is unavailable or not private.');
       }
-      if (!story.anonymousPublication && !consent.consentIdentity) {
-        throw new AppError(400, 'Identity consent is required before publishing a named story');
+      if (blockers.length) {
+        throw new AppError(409, `Publication is blocked: ${blockers.join(' ')}`);
       }
     }
     if (editorialNotes.length < 8 || editorialNotes.length > 2000) {
@@ -1570,6 +2173,7 @@ router.patch(
     }
 
     const ts = nowUtc();
+    const newStatus = decision === 'RESUBMITTED' ? 'UNDER_REVIEW' : decision;
     const scheduledFor = decision === 'SCHEDULED'
       ? String(req.body?.scheduledFor || '').trim()
       : '';
@@ -1583,18 +2187,32 @@ router.patch(
       await tx
         .update(schema.stories)
         .set({
-          status: decision,
+          status: newStatus,
           title: editedTitle || story.title,
           body: editedBody || story.body,
           publishedAt: decision === 'PUBLISHED'
             ? ts
             : decision === 'SCHEDULED'
               ? scheduledFor
+              : ['UNPUBLISHED', 'WITHDRAWN', 'ARCHIVED', 'REJECTED', 'REVISION_REQUESTED'].includes(newStatus)
+                ? null
               : story.publishedAt,
           updatedAt: ts,
         })
         .where(eq(schema.stories.id, storyId));
 
+      if (decision === 'WITHDRAWN') {
+        await tx.update(schema.storyConsents).set({ withdrawnAt: ts })
+          .where(eq(schema.storyConsents.storyId, storyId));
+        await tx.insert(schema.consentRecords).values({
+          subjectType: 'STORY',
+          subjectId: storyId,
+          consentScope: 'STORY_PUBLICATION',
+          granted: false,
+          recordedBy: req.user!.id,
+          recordedAt: ts,
+        });
+      }
       await tx.insert(schema.storyReviews).values({
         storyId,
         reviewerId: req.user!.id,
@@ -1657,15 +2275,27 @@ router.patch(
       throw new AppError(400, 'Select a valid reviewer and provide an assignment reason');
     }
     await assertStoryRegionAccess(req.user!, storyId);
-    const [story] = await db.select({ authorId: schema.stories.authorId })
+    const [story] = await db.select({
+      authorId: schema.stories.authorId,
+      regionName: schema.stories.regionName,
+    })
       .from(schema.stories).where(and(eq(schema.stories.id, storyId), isNull(schema.stories.deletedAt))).limit(1);
     if (!story) throw new AppError(404, 'Story not found');
     if (story.authorId === reviewerId) throw new AppError(409, 'The story author cannot be assigned as an independent reviewer');
-    const [reviewer] = await db.select({ id: schema.users.id, role: schema.users.role, status: schema.users.status })
-      .from(schema.users).where(eq(schema.users.id, reviewerId)).limit(1);
+    const [reviewer] = await db.select({
+      id: schema.users.id,
+      role: schema.users.role,
+      status: schema.users.status,
+      region: schema.userProfiles.region,
+    }).from(schema.users)
+      .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId))
+      .where(eq(schema.users.id, reviewerId)).limit(1);
     if (!reviewer || reviewer.status !== 'ACTIVE' ||
       !['STORY_MODERATOR', 'EDITOR', 'REVIEWER', 'SAFEGUARDING_OFFICER', 'PLATFORM_ADMIN'].includes(reviewer.role)) {
       throw new AppError(400, 'Select an active editorial reviewer');
+    }
+    if (isRegionScopedRole(reviewer.role as DashboardRole) && !regionsMatch(story.regionName, reviewer.region)) {
+      throw new AppError(403, 'The assigned editor must be authorised for the story region.');
     }
     const ts = nowUtc();
     await db.transaction(async (tx) => {
@@ -1775,6 +2405,117 @@ router.post(
   }),
 );
 
+router.get('/community-comments', asyncHandler(async (req, res) => {
+  const page = parseAdminPage(req.query.page);
+  const pageSize = parseAdminPageSize(req.query.pageSize);
+  const search = String(req.query.q || '').trim().slice(0, 120);
+  const status = String(req.query.status || 'ALL').toUpperCase();
+  const resourceType = String(req.query.resourceType || 'ALL').toUpperCase();
+  const filters = [];
+  if (status !== 'ALL') {
+    if (!['PENDING', 'APPROVED', 'HIDDEN', 'REJECTED', 'REMOVED'].includes(status)) throw new AppError(400, 'Invalid comment status filter.');
+    filters.push(eq(schema.communityComments.status, status));
+  }
+  if (resourceType !== 'ALL') {
+    if (!['STORY', 'CASE', 'CAMPAIGN'].includes(resourceType)) throw new AppError(400, 'Invalid comment resource filter.');
+    filters.push(eq(schema.communityComments.resourceType, resourceType));
+  }
+  const from = parseAdminListDate(req.query.from, 'Start date');
+  const to = parseAdminListDate(req.query.to, 'End date', true);
+  if (from) filters.push(gte(schema.communityComments.createdAt, from));
+  if (to) filters.push(lte(schema.communityComments.createdAt, to));
+  if (search) filters.push(or(
+    like(schema.communityComments.authorName, `%${search}%`),
+    like(schema.communityComments.commentBody, `%${search}%`),
+  )!);
+  const where = filters.length ? and(...filters) : undefined;
+  const [totalResult] = await db.select({ total: count() }).from(schema.communityComments).where(where);
+  const statusCounts = await db.select({ status: schema.communityComments.status, total: count() })
+    .from(schema.communityComments).groupBy(schema.communityComments.status);
+  const rows = await db.select({
+    id: schema.communityComments.id,
+    resourceType: schema.communityComments.resourceType,
+    storyId: schema.communityComments.storyId,
+    caseId: schema.communityComments.caseId,
+    campaignId: schema.communityComments.campaignId,
+    storyTitle: schema.stories.title,
+    caseTitle: schema.humanitarianCases.title,
+    caseReference: schema.humanitarianCases.referenceCode,
+    campaignTitle: schema.campaigns.title,
+    authorName: schema.communityComments.authorName,
+    authorEmail: schema.communityComments.authorEmail,
+    isAnonymous: schema.communityComments.isAnonymous,
+    commentBody: schema.communityComments.commentBody,
+    status: schema.communityComments.status,
+    moderationNotes: schema.communityComments.moderationNotes,
+    createdAt: schema.communityComments.createdAt,
+    moderatedAt: schema.communityComments.moderatedAt,
+    moderatedBy: schema.communityComments.moderatedBy,
+  }).from(schema.communityComments)
+    .leftJoin(schema.stories, eq(schema.communityComments.storyId, schema.stories.id))
+    .leftJoin(schema.humanitarianCases, eq(schema.communityComments.caseId, schema.humanitarianCases.id))
+    .leftJoin(schema.campaigns, eq(schema.communityComments.campaignId, schema.campaigns.id))
+    .where(where)
+    .orderBy(desc(schema.communityComments.createdAt))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+  return res.json({
+    success: true,
+    message: 'Community comments loaded for moderation.',
+    data: {
+      items: rows,
+      total: Number(totalResult?.total || 0),
+      page,
+      pageSize,
+      statusCounts: Object.fromEntries(statusCounts.map((row) => [row.status, Number(row.total)])),
+    },
+  });
+}));
+
+router.patch('/community-comments/:id/moderation', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid comment identifier.');
+  const parsed = communityCommentModerationSchema.parse(req.body);
+  const [comment] = await db.select({
+    id: schema.communityComments.id,
+    status: schema.communityComments.status,
+  }).from(schema.communityComments)
+    .where(eq(schema.communityComments.id, id))
+    .limit(1);
+  if (!comment) throw new AppError(404, 'Community comment not found.');
+  if (comment.status === 'REMOVED') {
+    throw new AppError(409, 'Removed comments are retained as moderation history and cannot be restored.');
+  }
+  const timestamp = nowUtc();
+  const updateResult = await db.update(schema.communityComments).set({
+    status: parsed.decision,
+    moderationNotes: parsed.moderationNotes || null,
+    moderatedBy: req.user!.id,
+    moderatedAt: timestamp,
+    updatedAt: timestamp,
+  }).where(and(
+    eq(schema.communityComments.id, id),
+    eq(schema.communityComments.status, comment.status),
+  ));
+  const affectedRows = (updateResult as unknown as { affectedRows?: number; changes?: number }).affectedRows
+    ?? (updateResult as unknown as { affectedRows?: number; changes?: number }).changes;
+  if (affectedRows === 0) throw new AppError(409, 'This comment was moderated by another administrator.');
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: `ADMIN_COMMUNITY_COMMENT_${parsed.decision}`,
+    resourceType: 'community_comment',
+    resourceId: id,
+    details: { decision: parsed.decision },
+    ipAddress: req.ip,
+  });
+  return res.json({
+    success: true,
+    message: `Community comment ${parsed.decision.toLowerCase()}.`,
+    data: { id, status: parsed.decision },
+  });
+}));
+
 router.post(
   '/stories/:id/translate-draft',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -1804,6 +2545,23 @@ router.post(
 );
 
 // Campaign Management
+router.get('/campaigns/reviewers', asyncHandler(async (_req, res) => {
+  const users = await db.select({
+    id: schema.users.id,
+    role: schema.users.role,
+    displayName: schema.userProfiles.displayName,
+  }).from(schema.users)
+    .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId))
+    .where(and(eq(schema.users.status, 'ACTIVE'), isNull(schema.users.deletedAt)));
+  return res.json({
+    success: true,
+    message: 'Campaign reviewers loaded',
+    data: users
+      .filter((user) => hasPermission(user.role as DashboardRole, 'admin:campaigns:approve'))
+      .map(({ id, displayName, role }) => ({ id, displayName, role })),
+  });
+}));
+
 router.get(
   '/campaigns',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -1844,23 +2602,230 @@ router.get(
     for (const assignment of assignments) {
       if (!currentAssignments.has(assignment.campaignId)) currentAssignments.set(assignment.campaignId, assignment);
     }
+    const reviewerIds = [...new Set(visibleRows.map((campaign) => campaign.reviewerId).filter(
+      (id): id is number => id !== null,
+    ))];
+    const reviewers = reviewerIds.length
+      ? await db.select({
+          id: schema.users.id,
+          displayName: schema.userProfiles.displayName,
+        }).from(schema.users)
+          .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId))
+          .where(inArray(schema.users.id, reviewerIds))
+      : [];
+    const reviewerNames = new Map(reviewers.map((reviewer) => [reviewer.id, reviewer.displayName]));
+    const financeByCampaign = await getCampaignFinanceSummaries(visibleRows.map((campaign) => campaign.id));
+    const q = String(req.query.q || '').trim().toLocaleLowerCase();
+    const category = String(req.query.category || '').trim();
+    const statusFilter = String(req.query.status || '').trim().toUpperCase();
+    if (statusFilter && !CAMPAIGN_STATUSES.includes(statusFilter as CampaignStatus)) {
+      throw new AppError(400, 'Select a supported campaign status filter');
+    }
+    const sort = String(req.query.sort || 'created_desc');
+    const allowedSorts = ['created_desc', 'title_asc', 'target_desc', 'raised_desc', 'start_asc', 'end_asc'];
+    if (!allowedSorts.includes(sort)) throw new AppError(400, 'Select a supported campaign sort order');
+    const filteredRows = visibleRows.filter((campaign) =>
+      (!statusFilter || campaign.status === statusFilter) &&
+      (!category || campaign.category === category) &&
+      (!q || [campaign.title, campaign.summary, campaign.category, campaign.location || '']
+        .some((value) => value.toLocaleLowerCase().includes(q))),
+    );
+    const getRaised = (campaign: typeof rows[number]) => financeByCampaign.get(
+      `${campaign.id}:${campaign.currency.toUpperCase()}`,
+    )?.confirmedAmount || 0;
+    filteredRows.sort((left, right) => {
+      if (sort === 'title_asc') return left.title.localeCompare(right.title);
+      if (sort === 'target_desc') return Number(right.targetAmount) - Number(left.targetAmount);
+      if (sort === 'raised_desc') return getRaised(right) - getRaised(left);
+      if (sort === 'start_asc') return new Date(left.startDate).getTime() - new Date(right.startDate).getTime();
+      if (sort === 'end_asc') return new Date(left.endDate).getTime() - new Date(right.endDate).getTime();
+      return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
+    });
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const pageSize = Math.min(50, Math.max(1, Number(req.query.pageSize) || 10));
+    const total = filteredRows.length;
+    const pageRows = filteredRows.slice((page - 1) * pageSize, page * pageSize);
+    const totalsByCurrency = new Map<string, number>();
+    const confirmedByCurrency = new Map<string, number>();
+    for (const campaign of visibleRows) {
+      const currency = campaign.currency.toUpperCase();
+      totalsByCurrency.set(currency, (totalsByCurrency.get(currency) || 0) + Number(campaign.targetAmount));
+      const finance = financeByCampaign.get(`${campaign.id}:${currency}`);
+      confirmedByCurrency.set(currency, (confirmedByCurrency.get(currency) || 0) + (finance?.confirmedAmount || 0));
+    }
+    const stats = {
+      totalCampaigns: visibleRows.length,
+      activeCampaigns: visibleRows.filter((campaign) => campaign.status === 'ACTIVE').length,
+      pendingApproval: visibleRows.filter((campaign) => campaign.status === 'PENDING_APPROVAL').length,
+      completedCampaigns: visibleRows.filter((campaign) => campaign.status === 'COMPLETED').length,
+      confirmedFundingByCurrency: Array.from(confirmedByCurrency, ([currency, amount]) => ({ currency, amount })),
+      targetsByCurrency: Array.from(totalsByCurrency, ([currency, amount]) => ({ currency, amount })),
+    };
     return res.json({
       success: true,
       message: 'Campaigns loaded',
-      data: visibleRows.map((campaign) => ({
+      data: pageRows.map((campaign) => ({
         ...campaign,
         ...(currentAssignments.get(campaign.id) || { coordinatorId: null, coordinatorName: null, assignedAt: null }),
+        reviewerName: campaign.reviewerId ? reviewerNames.get(campaign.reviewerId) || null : null,
+        raisedAmount: getRaised(campaign),
+        financials: financeByCampaign.get(`${campaign.id}:${campaign.currency.toUpperCase()}`) || null,
       })),
+      meta: {
+        page,
+        pageSize,
+        total,
+        totalPages: Math.ceil(total / pageSize),
+        stats,
+        categories: [...new Set(visibleRows.map((campaign) => campaign.category))].sort(),
+      },
     });
   }),
 );
+
+router.get('/campaigns/:id/impact-reports', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const campaignId = Number(req.params.id);
+  if (!Number.isSafeInteger(campaignId) || campaignId < 1) throw new AppError(400, 'Invalid campaign ID');
+  const [campaign] = await db.select({
+    id: schema.campaigns.id,
+    reviewerId: schema.campaigns.reviewerId,
+  }).from(schema.campaigns)
+    .where(and(eq(schema.campaigns.id, campaignId), isNull(schema.campaigns.deletedAt)))
+    .limit(1);
+  if (!campaign) throw new AppError(404, 'Campaign not found');
+  await assertCampaignRegionAccess(req.user!, campaignId);
+  const rows = await db.select({
+    id: schema.campaignImpactReports.id,
+    coordinatorId: schema.campaignImpactReports.coordinatorId,
+    coordinatorName: schema.userProfiles.displayName,
+    actualBeneficiariesReached: schema.campaignImpactReports.actualBeneficiariesReached,
+    fundsUtilized: schema.campaignImpactReports.fundsUtilized,
+    currency: schema.campaignImpactReports.currency,
+    activitiesCompleted: schema.campaignImpactReports.activitiesCompleted,
+    outcomesAchieved: schema.campaignImpactReports.outcomesAchieved,
+    evidenceMediaId: schema.campaignImpactReports.evidenceMediaId,
+    status: schema.campaignImpactReports.status,
+    verificationNotes: schema.campaignImpactReports.verificationNotes,
+    verifiedBy: schema.campaignImpactReports.verifiedBy,
+    submittedAt: schema.campaignImpactReports.submittedAt,
+    verifiedAt: schema.campaignImpactReports.verifiedAt,
+  }).from(schema.campaignImpactReports)
+    .leftJoin(schema.userProfiles, eq(schema.campaignImpactReports.coordinatorId, schema.userProfiles.userId))
+    .where(eq(schema.campaignImpactReports.campaignId, campaignId))
+    .orderBy(desc(schema.campaignImpactReports.submittedAt));
+  return res.json({
+    success: true,
+    message: 'Campaign impact reports loaded',
+    data: rows,
+    meta: { assignedReviewerId: campaign.reviewerId },
+  });
+}));
+
+router.patch('/campaigns/:campaignId/impact-reports/:reportId', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const campaignId = Number(req.params.campaignId);
+  const reportId = Number(req.params.reportId);
+  const decision = String(req.body?.decision || '').toUpperCase();
+  const notes = String(req.body?.notes || '').trim();
+  if (!Number.isSafeInteger(campaignId) || campaignId < 1 ||
+    !Number.isSafeInteger(reportId) || reportId < 1) {
+    throw new AppError(400, 'Select a valid campaign impact report');
+  }
+  if (!['VERIFIED', 'REVISION_REQUESTED'].includes(decision)) {
+    throw new AppError(400, 'Choose whether to verify the report or request revisions');
+  }
+  if (notes.length < 10 || notes.length > 2000) {
+    throw new AppError(400, 'Provide 10 to 2,000 characters of verification notes');
+  }
+  const [campaign] = await db.select({
+    id: schema.campaigns.id,
+    reviewerId: schema.campaigns.reviewerId,
+  }).from(schema.campaigns)
+    .where(and(eq(schema.campaigns.id, campaignId), isNull(schema.campaigns.deletedAt)))
+    .limit(1);
+  if (!campaign) throw new AppError(404, 'Campaign not found');
+  await assertCampaignRegionAccess(req.user!, campaignId);
+  if (!campaign.reviewerId || campaign.reviewerId !== req.user!.id) {
+    throw new AppError(403, 'Only the assigned independent campaign reviewer may verify impact reports');
+  }
+  const [report] = await db.select().from(schema.campaignImpactReports)
+    .where(and(
+      eq(schema.campaignImpactReports.id, reportId),
+      eq(schema.campaignImpactReports.campaignId, campaignId),
+      eq(schema.campaignImpactReports.status, 'PENDING_REVIEW'),
+    ))
+    .limit(1);
+  if (!report) throw new AppError(404, 'Pending campaign impact report not found');
+  if (report.coordinatorId === req.user!.id) {
+    throw new AppError(403, 'Report authors cannot independently verify their own impact report');
+  }
+  const ts = nowUtc();
+  const updateResult = await db.update(schema.campaignImpactReports).set({
+    status: decision,
+    verificationNotes: notes,
+    verifiedBy: req.user!.id,
+    verifiedAt: ts,
+  }).where(and(
+    eq(schema.campaignImpactReports.id, reportId),
+    eq(schema.campaignImpactReports.status, 'PENDING_REVIEW'),
+  ));
+  const affectedRows = (updateResult as unknown as { affectedRows?: number; changes?: number }).affectedRows
+    ?? (updateResult as unknown as { affectedRows?: number; changes?: number }).changes;
+  if (affectedRows === 0) throw new AppError(409, 'This impact report has already been reviewed');
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: `ADMIN_CAMPAIGN_IMPACT_${decision}`,
+    resourceType: 'campaign_impact_report',
+    resourceId: reportId,
+    details: { campaignId, coordinatorId: report.coordinatorId, notes },
+    ipAddress: req.ip,
+  });
+  return res.json({
+    success: true,
+    message: decision === 'VERIFIED' ? 'Campaign impact report verified' : 'Impact report returned for revision',
+    data: { id: reportId, status: decision },
+  });
+}));
 
 router.post(
   '/campaigns',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const parsed = createCampaignSchema.parse(req.body);
     const ts = nowUtc();
-    const slug = slugify(parsed.title);
+    const slug = (parsed.slug || parsed.title)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 180);
+    if (!slug) throw new AppError(400, 'Enter a campaign title that can form a URL slug');
+    const [existingSlug] = await db.select({ id: schema.campaigns.id })
+      .from(schema.campaigns).where(eq(schema.campaigns.slug, slug)).limit(1);
+    if (existingSlug) throw new AppError(409, 'That campaign URL slug is already in use');
+    const resolveCampaignImage = async (mediaId: number, altText: string) => {
+      const [file] = await db.select({
+        safeFilename: schema.mediaFiles.safeFilename,
+        storageScope: schema.mediaFiles.storageScope,
+      }).from(schema.mediaFiles)
+        .where(eq(schema.mediaFiles.id, mediaId))
+        .limit(1);
+      if (!file || file.storageScope !== 'PUBLIC_CAMPAIGN') {
+        throw new AppError(400, 'Select an image from the campaign media library');
+      }
+      const letters = Array.from(altText)
+        .filter((character) => character.toLowerCase() !== character.toUpperCase()).length;
+      if (altText.trim().length < 10 || letters < 3) {
+        throw new AppError(400, 'Campaign images require a meaningful alternative description');
+      }
+      return `/api/v1/media/public/${file.safeFilename}`;
+    };
+    const coverImageUrl = parsed.coverMediaId
+      ? await resolveCampaignImage(parsed.coverMediaId, parsed.coverAltText || '')
+      : null;
+    const gallery = await Promise.all(parsed.gallery.map(async (image) => ({
+      mediaId: image.mediaId,
+      url: await resolveCampaignImage(image.mediaId, image.altText),
+      altText: image.altText,
+    })));
     const linkedCaseIds = [...new Set(parsed.linkedCaseIds || [])];
     let coordinator: { id: number; displayName: string | null } | undefined;
     if (parsed.coordinatorId) {
@@ -1882,6 +2847,28 @@ router.post(
         throw new AppError(403, 'The coordinator must belong to your assigned region');
       }
       coordinator = activeCoordinator;
+    }
+    let reviewer: { id: number; displayName: string | null } | undefined;
+    if (parsed.reviewerId) {
+      const [activeReviewer] = await db.select({
+        id: schema.users.id,
+        role: schema.users.role,
+        displayName: schema.userProfiles.displayName,
+      }).from(schema.users)
+        .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId))
+        .where(and(
+          eq(schema.users.id, parsed.reviewerId),
+          eq(schema.users.status, 'ACTIVE'),
+          isNull(schema.users.deletedAt),
+        ))
+        .limit(1);
+      if (!activeReviewer || !hasPermission(activeReviewer.role as DashboardRole, 'admin:campaigns:approve')) {
+        throw new AppError(400, 'Select an active campaign reviewer with approval permission');
+      }
+      if (activeReviewer.id === req.user!.id) {
+        throw new AppError(400, 'Campaign creators cannot review their own campaign');
+      }
+      reviewer = activeReviewer;
     }
     if (linkedCaseIds.length) {
       const eligibleCases = await db
@@ -1910,15 +2897,27 @@ router.post(
       await tx.insert(schema.campaigns).values([{
         slug,
         title: parsed.title,
+        category: parsed.category,
         summary: parsed.summary,
         description: parsed.description,
+        objectives: parsed.objectives,
         targetAmount: parsed.targetAmount,
         raisedAmount: 0,
         currency: parsed.currency.toUpperCase(),
-        coverImageUrl: parsed.coverImageUrl || null,
+        coverImageUrl,
+        coverMediaId: parsed.coverMediaId || null,
+        coverAltText: parsed.coverMediaId ? parsed.coverAltText || null : null,
+        galleryJson: JSON.stringify(gallery),
+        beneficiaryTarget: parsed.beneficiaryTarget,
+        expectedImpact: parsed.expectedImpact,
+        location: parsed.location,
+        publicationAt: parsed.publicationAt ? toDatabaseTimestamp(new Date(parsed.publicationAt)) : null,
+        timezone: parsed.timezone,
+        reviewerId: reviewer?.id || null,
+        internalNotes: parsed.internalNotes || null,
         status: 'DRAFT',
-        startDate: new Date(parsed.startDate).toISOString(),
-        endDate: new Date(parsed.endDate).toISOString(),
+        startDate: toDatabaseTimestamp(new Date(parsed.startDate)),
+        endDate: toDatabaseTimestamp(new Date(parsed.endDate)),
         createdBy: req.user!.id,
         createdAt: ts,
         updatedAt: ts,
@@ -1965,6 +2964,7 @@ router.post(
         targetAmount: parsed.targetAmount,
         status: 'DRAFT',
         coordinatorId: coordinator?.id,
+        reviewerId: reviewer?.id,
       },
       ipAddress: req.ip,
     });
@@ -2070,53 +3070,228 @@ router.patch(
   '/campaigns/:id',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const campaignId = Number(req.params.id);
-    const status = req.body?.status ? String(req.body.status).toUpperCase() : undefined;
-    const targetAmount = req.body?.targetAmount !== undefined ? Number(req.body.targetAmount) : undefined;
+    const requestedStatus = req.body?.status ? String(req.body.status).toUpperCase() : undefined;
     if (!Number.isSafeInteger(campaignId) || campaignId < 1) throw new AppError(400, 'Invalid campaign ID');
-    if (status && !CAMPAIGN_STATUSES.includes(status as CampaignStatus)) {
+    if (requestedStatus && !CAMPAIGN_STATUSES.includes(requestedStatus as CampaignStatus) &&
+      !['REJECTED', 'CLOSED'].includes(requestedStatus)) {
       throw new AppError(400, 'Invalid campaign status');
     }
-    if (targetAmount !== undefined && (!Number.isFinite(targetAmount) || targetAmount <= 0 || targetAmount > 999999999999.99)) {
-      throw new AppError(400, 'Campaign target must be a positive valid amount');
+    const parsedUpdates = updateCampaignSchema.parse(req.body);
+    const updateEntries = Object.entries(parsedUpdates).filter(([, value]) => value !== undefined);
+    if (!requestedStatus && !updateEntries.length) {
+      throw new AppError(400, 'Provide campaign fields or a valid status transition');
     }
-    if (!status && targetAmount === undefined) throw new AppError(400, 'Provide a campaign status or target amount');
 
     const [existing] = await db.select().from(schema.campaigns)
       .where(and(eq(schema.campaigns.id, campaignId), isNull(schema.campaigns.deletedAt))).limit(1);
     if (!existing) throw new AppError(404, 'Campaign not found');
     await assertCampaignRegionAccess(req.user!, campaignId);
 
-    if (status) {
-      const allowedTransitions: Record<string, string[]> = {
-        DRAFT: ['PENDING_APPROVAL'],
-        PENDING_APPROVAL: ['APPROVED', 'REJECTED'],
-        APPROVED: ['ACTIVE', 'ARCHIVED'],
-        ACTIVE: ['PAUSED', 'COMPLETED', 'CANCELLED'],
-        PAUSED: ['ACTIVE', 'COMPLETED', 'CANCELLED'],
-        COMPLETED: ['ARCHIVED'],
-        CANCELLED: ['ARCHIVED'],
-        REJECTED: ['DRAFT'],
-        ARCHIVED: [],
-        CLOSED: ['ARCHIVED'],
-      };
-      if (!allowedTransitions[existing.status]?.includes(status)) {
-        throw new AppError(409, `A campaign in ${existing.status} cannot transition to ${status}`);
+    if (updateEntries.length && existing.status !== 'DRAFT') {
+      throw new AppError(409, 'Campaign details can only be edited while the campaign is a draft');
+    }
+    if (updateEntries.some(([key]) => ['startDate', 'endDate', 'publicationAt', 'timezone'].includes(key))) {
+      const start = Date.parse(parsedUpdates.startDate ?? String(existing.startDate));
+      const end = Date.parse(parsedUpdates.endDate ?? String(existing.endDate));
+      const publicationAt = parsedUpdates.publicationAt === undefined
+        ? existing.publicationAt ? Date.parse(String(existing.publicationAt)) : undefined
+        : parsedUpdates.publicationAt ? Date.parse(parsedUpdates.publicationAt) : undefined;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+        throw new AppError(400, 'Campaign end date must be later than a valid start date');
+      }
+      if (publicationAt !== undefined && (!Number.isFinite(publicationAt) || publicationAt < start)) {
+        throw new AppError(400, 'Campaign publication date must not precede its start date');
+      }
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: parsedUpdates.timezone ?? existing.timezone }).format(new Date());
+      } catch {
+        throw new AppError(400, 'Select a valid IANA campaign time zone');
       }
     }
 
-    const ts = nowUtc();
-    const updates: Record<string, unknown> = { updatedAt: ts };
-    if (status) updates.status = status;
-    if (targetAmount !== undefined) updates.targetAmount = targetAmount;
+    let status = requestedStatus;
+    const currentAssignments = await db.select({
+      coordinatorId: schema.campaignAssignments.coordinatorId,
+    }).from(schema.campaignAssignments)
+      .where(and(
+        eq(schema.campaignAssignments.campaignId, campaignId),
+        isNull(schema.campaignAssignments.endedAt),
+      ))
+      .orderBy(desc(schema.campaignAssignments.assignedAt))
+      .limit(1);
+    const assignedCoordinatorId = currentAssignments[0]?.coordinatorId;
+    if (status === 'PENDING_APPROVAL') {
+      if (!assignedCoordinatorId || !existing.reviewerId) {
+        throw new AppError(409, 'Assign a responsible coordinator and an independent reviewer before submitting');
+      }
+      const submission = createCampaignSchema.safeParse({
+        title: parsedUpdates.title ?? existing.title,
+        slug: parsedUpdates.slug ?? existing.slug,
+        category: parsedUpdates.category ?? existing.category,
+        summary: parsedUpdates.summary ?? existing.summary,
+        description: parsedUpdates.description ?? existing.description,
+        objectives: parsedUpdates.objectives ?? existing.objectives,
+        targetAmount: parsedUpdates.targetAmount ?? existing.targetAmount,
+        currency: parsedUpdates.currency ?? existing.currency,
+        beneficiaryTarget: parsedUpdates.beneficiaryTarget ?? existing.beneficiaryTarget,
+        expectedImpact: parsedUpdates.expectedImpact ?? existing.expectedImpact,
+        location: parsedUpdates.location ?? existing.location,
+        coverMediaId: parsedUpdates.coverMediaId ?? existing.coverMediaId ?? undefined,
+        coverAltText: parsedUpdates.coverAltText ?? existing.coverAltText ?? undefined,
+        gallery: parsedUpdates.gallery ?? (existing.galleryJson ? JSON.parse(existing.galleryJson) : []),
+        startDate: parsedUpdates.startDate ?? new Date(existing.startDate).toISOString(),
+        endDate: parsedUpdates.endDate ?? new Date(existing.endDate).toISOString(),
+        publicationAt: parsedUpdates.publicationAt ??
+          (existing.publicationAt ? new Date(existing.publicationAt).toISOString() : undefined),
+        timezone: parsedUpdates.timezone ?? existing.timezone,
+        reviewerId: parsedUpdates.reviewerId ?? existing.reviewerId ?? undefined,
+      });
+      if (!submission.success) {
+        throw new AppError(400, submission.error.issues[0]?.message || 'Complete all required campaign fields before submission');
+      }
+      if (existing.reviewerId === existing.createdBy) {
+        throw new AppError(409, 'The campaign creator cannot be its assigned reviewer');
+      }
+    }
+    if (status === 'APPROVED' && existing.reviewerId !== req.user!.id) {
+      throw new AppError(403, 'Only the assigned independent campaign reviewer may approve this campaign');
+    }
+    if (status === 'DRAFT' && existing.status === 'PENDING_APPROVAL' && existing.reviewerId !== req.user!.id) {
+      throw new AppError(403, 'Only the assigned campaign reviewer may return a submission for revision');
+    }
+    if (status === 'COMPLETED' && String(req.body?.completionReason || '').trim().length < 20) {
+      throw new AppError(400, 'Provide a completion rationale of at least 20 characters; completion is a programme decision, not a fundraising threshold');
+    }
 
+    const allowedTransitions: Record<string, string[]> = {
+      DRAFT: ['PENDING_APPROVAL'],
+      PENDING_APPROVAL: ['APPROVED', 'DRAFT'],
+      APPROVED: ['SCHEDULED', 'ACTIVE', 'ARCHIVED'],
+      SCHEDULED: ['ACTIVE', 'PAUSED', 'CANCELLED'],
+      ACTIVE: ['PAUSED', 'COMPLETED', 'CANCELLED'],
+      PAUSED: ['ACTIVE', 'COMPLETED', 'CANCELLED'],
+      COMPLETED: ['ARCHIVED'],
+      CANCELLED: ['ARCHIVED'],
+      ARCHIVED: [],
+      REJECTED: ['DRAFT'],
+      CLOSED: ['ARCHIVED'],
+    };
+    if (status && !allowedTransitions[existing.status]?.includes(status)) {
+      throw new AppError(409, `A campaign in ${existing.status} cannot transition to ${status}`);
+    }
+
+    if (status === 'ACTIVE' && ['APPROVED', 'SCHEDULED'].includes(existing.status)) {
+      const earliestStart = new Date(existing.startDate).getTime();
+      const publicationTime = existing.publicationAt
+        ? new Date(existing.publicationAt).getTime()
+        : earliestStart;
+      const activationTime = Math.max(earliestStart, publicationTime);
+      if (activationTime > Date.now()) status = 'SCHEDULED';
+    } else if (status === 'SCHEDULED') {
+      const startTime = new Date(existing.startDate).getTime();
+      const publicationTime = existing.publicationAt
+        ? new Date(existing.publicationAt).getTime()
+        : startTime;
+      if (Math.max(startTime, publicationTime) <= Date.now()) {
+        throw new AppError(400, 'The campaign start and publication date have already passed; activate it instead');
+      }
+    }
+
+    const updateData: Record<string, unknown> = { updatedAt: nowUtc() };
+    if (status) updateData.status = status;
+    if (['ACTIVE', 'SCHEDULED'].includes(status || '')) {
+      updateData.publicationRequestedBy = req.user!.id;
+    }
+    const slug = parsedUpdates.slug || parsedUpdates.title
+      ? (parsedUpdates.slug || parsedUpdates.title || '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 180)
+      : existing.slug;
+    if (!slug) throw new AppError(400, 'Enter a valid campaign URL slug');
+    if (slug !== existing.slug) {
+      const [slugMatch] = await db.select({ id: schema.campaigns.id }).from(schema.campaigns)
+        .where(and(eq(schema.campaigns.slug, slug), ne(schema.campaigns.id, campaignId))).limit(1);
+      if (slugMatch) throw new AppError(409, 'That campaign URL slug is already in use');
+      updateData.slug = slug;
+    }
+    const resolveImage = async (mediaId: number, altText: string) => {
+      const [file] = await db.select({
+        safeFilename: schema.mediaFiles.safeFilename,
+        storageScope: schema.mediaFiles.storageScope,
+      }).from(schema.mediaFiles).where(eq(schema.mediaFiles.id, mediaId)).limit(1);
+      if (!file || file.storageScope !== 'PUBLIC_CAMPAIGN') {
+        throw new AppError(400, 'Select an image from the campaign media library');
+      }
+      const letters = Array.from(altText)
+        .filter((character) => character.toLowerCase() !== character.toUpperCase()).length;
+      if (altText.trim().length < 10 || letters < 3) {
+        throw new AppError(400, 'Campaign images require a meaningful alternative description');
+      }
+      return `/api/v1/media/public/${file.safeFilename}`;
+    };
+    if (parsedUpdates.coverMediaId) {
+      updateData.coverMediaId = parsedUpdates.coverMediaId;
+      updateData.coverImageUrl = await resolveImage(parsedUpdates.coverMediaId, parsedUpdates.coverAltText || '');
+      updateData.coverAltText = parsedUpdates.coverAltText || null;
+    }
+    if (parsedUpdates.gallery) {
+      const gallery = await Promise.all(parsedUpdates.gallery.map(async (image) => ({
+        mediaId: image.mediaId,
+        url: await resolveImage(image.mediaId, image.altText),
+        altText: image.altText,
+      })));
+      updateData.galleryJson = JSON.stringify(gallery);
+    }
+    if (parsedUpdates.publicationAt !== undefined) {
+      updateData.publicationAt = parsedUpdates.publicationAt
+        ? toDatabaseTimestamp(new Date(parsedUpdates.publicationAt))
+        : null;
+    }
+    if (parsedUpdates.startDate !== undefined) {
+      updateData.startDate = toDatabaseTimestamp(new Date(parsedUpdates.startDate));
+    }
+    if (parsedUpdates.endDate !== undefined) {
+      updateData.endDate = toDatabaseTimestamp(new Date(parsedUpdates.endDate));
+    }
+    if (parsedUpdates.targetAmount !== undefined) updateData.targetAmount = parsedUpdates.targetAmount;
+    if (parsedUpdates.reviewerId !== undefined) {
+      if (parsedUpdates.reviewerId === req.user!.id) {
+        throw new AppError(400, 'Campaign creators cannot review their own campaign');
+      }
+      const [reviewer] = await db.select({
+        id: schema.users.id,
+        role: schema.users.role,
+      }).from(schema.users).where(and(
+        eq(schema.users.id, parsedUpdates.reviewerId),
+        eq(schema.users.status, 'ACTIVE'),
+        isNull(schema.users.deletedAt),
+      )).limit(1);
+      if (!reviewer || !hasPermission(reviewer.role as DashboardRole, 'admin:campaigns:approve')) {
+        throw new AppError(400, 'Select an active campaign reviewer with approval permission');
+      }
+      updateData.reviewerId = reviewer.id;
+    }
+    for (const key of [
+      'title', 'category', 'summary', 'description', 'objectives', 'currency',
+      'beneficiaryTarget', 'expectedImpact', 'location', 'timezone', 'internalNotes',
+    ] as const) {
+      if (parsedUpdates[key] !== undefined) updateData[key] = parsedUpdates[key];
+    }
+
+    const ts = nowUtc();
     await db.transaction(async (tx) => {
-      await tx.update(schema.campaigns).set(updates).where(eq(schema.campaigns.id, campaignId));
-      if (status === 'ACTIVE' && existing.status === 'APPROVED') {
-        await tx.insert(schema.campaignPublications).values({
-          campaignId,
-          publishedBy: req.user!.id,
-          publishedAt: ts,
-        });
+      await tx.update(schema.campaigns).set(updateData).where(eq(schema.campaigns.id, campaignId));
+      if (status === 'ACTIVE' && ['APPROVED', 'SCHEDULED'].includes(existing.status)) {
+        const [publication] = await tx.select({ id: schema.campaignPublications.id })
+          .from(schema.campaignPublications)
+          .where(eq(schema.campaignPublications.campaignId, campaignId))
+          .limit(1);
+        if (!publication) {
+          await tx.insert(schema.campaignPublications).values({
+            campaignId,
+            publishedBy: req.user!.id,
+            publishedAt: ts,
+          });
+        }
       }
     });
     if (status) invalidateImpactSummaryCache();
@@ -2124,14 +3299,30 @@ router.patch(
     await writeAuditLog({
       actorUserId: req.user!.id,
       actorRole: req.user!.role,
-      action: 'ADMIN_CAMPAIGN_UPDATED',
+      action: status ? 'ADMIN_CAMPAIGN_STATUS_CHANGED' : 'ADMIN_CAMPAIGN_DETAILS_UPDATED',
       resourceType: 'campaign',
       resourceId: campaignId,
-      details: { previousStatus: existing.status, newStatus: status || existing.status, targetAmount },
+      details: {
+        previousStatus: existing.status,
+        newStatus: status || existing.status,
+        changedFields: updateEntries.map(([key]) => key),
+        completionReason: status === 'COMPLETED' ? String(req.body?.completionReason).trim() : undefined,
+        reviewNotes: ['APPROVED', 'DRAFT'].includes(status || '')
+          ? String(req.body?.reviewNotes || '').trim().slice(0, 2000)
+          : undefined,
+      },
       ipAddress: req.ip,
     });
 
-    return res.json({ success: true, message: 'Campaign updated', data: { id: campaignId, status: status || existing.status } });
+    return res.json({
+      success: true,
+      message: status === 'SCHEDULED'
+        ? 'Campaign approved and scheduled for publication'
+        : status
+          ? `Campaign status changed to ${status}`
+          : 'Campaign details updated',
+      data: { id: campaignId, status: status || existing.status },
+    });
   }),
 );
 
@@ -2366,6 +3557,467 @@ router.patch('/articles/:id', asyncHandler(async (req: AuthenticatedRequest, res
 }));
 
 // Financial & Donation Administration
+router.get('/support-contributions', asyncHandler(async (req, res) => {
+  const page = parseAdminPage(req.query.page);
+  const pageSize = parseAdminPageSize(req.query.pageSize);
+  const search = String(req.query.q || '').trim().slice(0, 120);
+  const status = String(req.query.status || 'ALL').toUpperCase();
+  const contributionType = String(req.query.contributionType || 'ALL').toUpperCase();
+  const filters = [];
+  if (status !== 'ALL') {
+    if (!['SUBMITTED', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED', 'VERIFIED', 'DISPUTED', 'RECEIVED', 'REJECTED'].includes(status)) throw new AppError(400, 'Invalid contribution status filter.');
+    filters.push(eq(schema.supportContributions.status, status));
+  }
+  if (contributionType !== 'ALL') {
+    if (!['MONETARY', 'IN_KIND'].includes(contributionType)) throw new AppError(400, 'Invalid contribution type filter.');
+    filters.push(eq(schema.supportContributions.contributionType, contributionType));
+  }
+  const from = parseAdminListDate(req.query.from, 'Start date');
+  const to = parseAdminListDate(req.query.to, 'End date', true);
+  if (from) filters.push(gte(schema.supportContributions.createdAt, from));
+  if (to) filters.push(lte(schema.supportContributions.createdAt, to));
+  if (search) filters.push(or(
+    like(schema.supportContributions.referenceCode, `%${search}%`),
+    like(schema.supportContributions.donorName, `%${search}%`),
+    like(schema.supportContributions.donorEmail, `%${search}%`),
+    like(schema.supportContributions.paymentReference, `%${search}%`),
+  )!);
+  const where = filters.length ? and(...filters) : undefined;
+  const [totalResult] = await db.select({ total: count() }).from(schema.supportContributions).where(where);
+  const statusCounts = await db.select({ status: schema.supportContributions.status, total: count() })
+    .from(schema.supportContributions).groupBy(schema.supportContributions.status);
+  const rows = await db.select({
+    id: schema.supportContributions.id,
+    referenceCode: schema.supportContributions.referenceCode,
+    targetType: schema.supportContributions.targetType,
+    storyTitle: schema.stories.title,
+    caseTitle: schema.humanitarianCases.title,
+    caseReference: schema.humanitarianCases.referenceCode,
+    campaignTitle: schema.campaigns.title,
+    contributionType: schema.supportContributions.contributionType,
+    itemType: schema.supportContributions.itemType,
+    donorName: schema.supportContributions.donorName,
+    donorEmail: schema.supportContributions.donorEmail,
+    donorPhone: schema.supportContributions.donorPhone,
+    isAnonymous: schema.supportContributions.isAnonymous,
+    message: schema.supportContributions.message,
+    amount: schema.supportContributions.amount,
+    currency: schema.supportContributions.currency,
+    paymentMethod: schema.supportContributions.paymentMethod,
+    paymentProvider: schema.supportContributions.paymentProvider,
+    paymentReference: schema.supportContributions.paymentReference,
+    paymentDate: schema.supportContributions.paymentDate,
+    evidenceFilename: schema.supportContributions.evidenceFilename,
+    itemDescription: schema.supportContributions.itemDescription,
+    quantity: schema.supportContributions.quantity,
+    estimatedValue: schema.supportContributions.estimatedValue,
+    estimatedValueCurrency: schema.supportContributions.estimatedValueCurrency,
+    deliveryMethod: schema.supportContributions.deliveryMethod,
+    expectedDeliveryDate: schema.supportContributions.expectedDeliveryDate,
+    status: schema.supportContributions.status,
+    reviewNotes: schema.supportContributions.reviewNotes,
+    createdAt: schema.supportContributions.createdAt,
+  }).from(schema.supportContributions)
+    .leftJoin(schema.stories, eq(schema.supportContributions.storyId, schema.stories.id))
+    .leftJoin(schema.humanitarianCases, eq(schema.supportContributions.caseId, schema.humanitarianCases.id))
+    .leftJoin(schema.campaigns, eq(schema.supportContributions.campaignId, schema.campaigns.id))
+    .where(where)
+    .orderBy(desc(schema.supportContributions.createdAt))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+  return res.json({
+    success: true,
+    message: 'Well-wisher support submissions loaded.',
+    data: {
+      items: rows.map(({ evidenceFilename, ...row }) => ({ ...row, hasEvidence: Boolean(evidenceFilename) })),
+      total: Number(totalResult?.total || 0),
+      page,
+      pageSize,
+      statusCounts: Object.fromEntries(statusCounts.map((row) => [row.status, Number(row.total)])),
+    },
+  });
+}));
+
+router.get('/support-contributions/:id/evidence', asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid contribution identifier.');
+  const [record] = await db.select({
+    referenceCode: schema.supportContributions.referenceCode,
+    evidenceFilename: schema.supportContributions.evidenceFilename,
+    evidenceMimeType: schema.supportContributions.evidenceMimeType,
+  }).from(schema.supportContributions)
+    .where(eq(schema.supportContributions.id, id))
+    .limit(1);
+  if (!record?.evidenceFilename || !record.evidenceMimeType) {
+    throw new AppError(404, 'Private payment evidence is not attached to this contribution.');
+  }
+  const filename = path.basename(record.evidenceFilename);
+  if (filename !== record.evidenceFilename) throw new AppError(404, 'Private payment evidence is unavailable.');
+  const evidence = await readFile(path.join(env.privateStorageDir, filename));
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `attachment; filename="contribution-evidence-${record.referenceCode}"`);
+  res.type(record.evidenceMimeType);
+  return res.send(evidence);
+}));
+
+router.patch('/support-contributions/:id/review', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid contribution identifier.');
+  const parsed = supportContributionReviewSchema.parse(req.body);
+  const [record] = await db.select().from(schema.supportContributions)
+    .where(eq(schema.supportContributions.id, id))
+    .limit(1);
+  if (!record) throw new AppError(404, 'Support contribution not found.');
+  if (['VERIFIED', 'REJECTED', 'RECEIVED'].includes(record.status)) {
+    throw new AppError(409, 'This contribution has already reached a final review status.');
+  }
+  if (parsed.decision === 'VERIFIED' && record.contributionType !== 'MONETARY') {
+    throw new AppError(400, 'Only external monetary transfers can be financially verified.');
+  }
+  if (parsed.decision === 'RECEIVED' && record.contributionType !== 'IN_KIND') {
+    throw new AppError(400, 'Only in-kind contributions can be marked received.');
+  }
+  const timestamp = nowUtc();
+  await db.transaction(async (tx) => {
+    const updateResult = await tx.update(schema.supportContributions).set({
+      status: parsed.decision,
+      reviewedBy: req.user!.id,
+      reviewNotes: parsed.reviewNotes,
+      reviewedAt: timestamp,
+      receivedAt: parsed.decision === 'RECEIVED' ? timestamp : null,
+      updatedAt: timestamp,
+    }).where(and(
+      eq(schema.supportContributions.id, id),
+      eq(schema.supportContributions.status, record.status),
+    ));
+    const affectedRows = (updateResult as unknown as { affectedRows?: number; changes?: number }).affectedRows
+      ?? (updateResult as unknown as { affectedRows?: number; changes?: number }).changes;
+    if (affectedRows === 0) throw new AppError(409, 'This contribution was updated by another administrator.');
+
+    if (record.contributionType === 'MONETARY') {
+      if (!record.donationReference) {
+        throw new AppError(409, 'The monetary submission has no associated donation record.');
+      }
+      const [donation] = await tx.select({ id: schema.donations.id })
+        .from(schema.donations)
+        .where(eq(schema.donations.donationReference, record.donationReference))
+        .limit(1);
+      if (!donation) throw new AppError(409, 'The associated donation record could not be found.');
+      const donationStatus = parsed.decision === 'VERIFIED'
+        ? 'CONFIRMED'
+        : parsed.decision === 'REJECTED'
+          ? 'REJECTED'
+          : parsed.decision === 'DISPUTED'
+            ? 'DISPUTED'
+            : 'PENDING_VERIFICATION';
+      await tx.update(schema.donations).set({
+        status: donationStatus,
+        confirmedAt: parsed.decision === 'VERIFIED' ? timestamp : null,
+      }).where(eq(schema.donations.donationReference, record.donationReference));
+    }
+  });
+
+  invalidateImpactSummaryCache();
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: `ADMIN_SUPPORT_CONTRIBUTION_${parsed.decision}`,
+    resourceType: 'support_contribution',
+    resourceId: record.referenceCode,
+    details: {
+      contributionType: record.contributionType,
+      amount: record.amount,
+      currency: record.currency,
+    },
+    ipAddress: req.ip,
+  });
+  return res.json({
+    success: true,
+    message: `Support contribution marked ${parsed.decision.toLowerCase()}.`,
+    data: { id, referenceCode: record.referenceCode, status: parsed.decision },
+  });
+}));
+
+router.get('/external-contributions', asyncHandler(async (_req, res) => {
+  const rows = await db.select({
+    id: schema.externalContributionRecords.id,
+    donationId: schema.donations.id,
+    donationReference: schema.donations.donationReference,
+    campaignTitle: schema.campaigns.title,
+    amount: schema.donations.amount,
+    currency: schema.donations.currency,
+    donorName: schema.donations.donorName,
+    donorEmail: schema.donations.donorEmail,
+    isAnonymous: schema.donations.isAnonymous,
+    bankName: schema.externalContributionRecords.bankName,
+    bankReference: schema.externalContributionRecords.bankReference,
+    transferDate: schema.externalContributionRecords.transferDate,
+    notes: schema.externalContributionRecords.notes,
+    evidenceMediaId: schema.externalContributionRecords.evidenceMediaId,
+    submittedBy: schema.externalContributionRecords.submittedBy,
+    submittedByName: schema.userProfiles.displayName,
+    createdAt: schema.externalContributionRecords.createdAt,
+  }).from(schema.externalContributionRecords)
+    .innerJoin(schema.donations, eq(schema.externalContributionRecords.donationId, schema.donations.id))
+    .leftJoin(schema.campaigns, eq(schema.donations.campaignId, schema.campaigns.id))
+    .leftJoin(schema.userProfiles, eq(schema.externalContributionRecords.submittedBy, schema.userProfiles.userId))
+    .where(eq(schema.externalContributionRecords.status, 'PENDING_REVIEW'))
+    .orderBy(desc(schema.externalContributionRecords.createdAt));
+  return res.json({ success: true, message: 'External contributions awaiting independent review loaded.', data: rows });
+}));
+
+router.patch('/external-contributions/:id/review', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  const decision = String(req.body?.decision || '').toUpperCase();
+  const verificationNotes = String(req.body?.verificationNotes || '').trim();
+  if (!Number.isSafeInteger(id) || id < 1 || !['VERIFIED', 'REJECTED'].includes(decision) ||
+      verificationNotes.length < 8 || verificationNotes.length > 1500) {
+    throw new AppError(400, 'A valid review decision and detailed verification notes are required.');
+  }
+  const rows = await db.select().from(schema.externalContributionRecords)
+    .where(eq(schema.externalContributionRecords.id, id)).limit(1);
+  const contribution = rows[0];
+  if (!contribution) throw new AppError(404, 'External contribution record not found.');
+  if (contribution.status !== 'PENDING_REVIEW') throw new AppError(409, 'Only pending contributions can be reviewed.');
+  if (contribution.submittedBy === req.user!.id) {
+    throw new AppError(403, 'The person who submitted contribution evidence cannot independently verify it.');
+  }
+
+  const timestamp = nowUtc();
+  const receiptNumber = decision === 'VERIFIED' ? generateReferenceCode('HB-CONTRIB-RCT') : null;
+  await db.transaction(async (tx) => {
+    const updateResult = await tx.update(schema.externalContributionRecords).set({
+      status: decision,
+      reviewedBy: req.user!.id,
+      verificationNotes,
+      receiptNumber,
+      reviewedAt: timestamp,
+      receiptIssuedAt: decision === 'VERIFIED' ? timestamp : null,
+      updatedAt: timestamp,
+    }).where(and(
+      eq(schema.externalContributionRecords.id, id),
+      eq(schema.externalContributionRecords.status, 'PENDING_REVIEW'),
+    ));
+    const affectedRows = (updateResult as unknown as { affectedRows?: number; changes?: number }).affectedRows
+      ?? (updateResult as unknown as { affectedRows?: number; changes?: number }).changes;
+    if (affectedRows === 0) throw new AppError(409, 'This contribution has already been reviewed by another administrator.');
+    await tx.update(schema.donations).set({
+      status: decision === 'VERIFIED' ? 'CONFIRMED' : 'REJECTED',
+      confirmedAt: decision === 'VERIFIED' ? timestamp : null,
+    }).where(eq(schema.donations.id, contribution.donationId));
+  });
+
+  if (decision === 'VERIFIED') invalidateImpactSummaryCache();
+  const donationRows = await db.select({
+    donationReference: schema.donations.donationReference,
+    amount: schema.donations.amount,
+    currency: schema.donations.currency,
+  }).from(schema.donations).where(eq(schema.donations.id, contribution.donationId)).limit(1);
+  if (!donationRows[0]) throw new AppError(500, 'Contribution record is missing after review.');
+  await createNotification({
+    userId: contribution.submittedBy,
+    eventType: `EXTERNAL_CONTRIBUTION_${decision}`,
+    title: `External contribution ${decision.toLowerCase()}`,
+    message: decision === 'VERIFIED'
+      ? `Contribution ${donationRows[0].donationReference} was verified. Receipt ${receiptNumber} is available.`
+      : `Contribution ${donationRows[0].donationReference} was rejected. Review the feedback before resubmitting evidence.`,
+  });
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: `ADMIN_EXTERNAL_CONTRIBUTION_${decision}`,
+    resourceType: 'donation',
+    resourceId: donationRows[0].donationReference,
+    details: {
+      contributionId: id,
+      amount: donationRows[0].amount,
+      currency: donationRows[0].currency,
+      verificationNotes,
+      receiptNumber,
+    },
+    ipAddress: req.ip,
+  });
+  return res.json({
+    success: true,
+    message: decision === 'VERIFIED'
+      ? `Contribution verified. Receipt ${receiptNumber} issued.`
+      : 'Contribution evidence rejected with review notes.',
+    data: { id, status: decision, receiptNumber },
+  });
+}));
+
+router.get('/external-contributions/:id/receipt', asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid contribution identifier.');
+  const rows = await db.select({
+    receiptNumber: schema.externalContributionRecords.receiptNumber,
+    receiptIssuedAt: schema.externalContributionRecords.receiptIssuedAt,
+    verifiedAt: schema.externalContributionRecords.reviewedAt,
+    verificationNotes: schema.externalContributionRecords.verificationNotes,
+    donationReference: schema.donations.donationReference,
+    donorName: schema.donations.donorName,
+    amount: schema.donations.amount,
+    currency: schema.donations.currency,
+    isAnonymous: schema.donations.isAnonymous,
+    campaignTitle: schema.campaigns.title,
+    bankName: schema.externalContributionRecords.bankName,
+    bankReference: schema.externalContributionRecords.bankReference,
+    transferDate: schema.externalContributionRecords.transferDate,
+  }).from(schema.externalContributionRecords)
+    .innerJoin(schema.donations, eq(schema.externalContributionRecords.donationId, schema.donations.id))
+    .leftJoin(schema.campaigns, eq(schema.donations.campaignId, schema.campaigns.id))
+    .where(and(
+      eq(schema.externalContributionRecords.id, id),
+      eq(schema.externalContributionRecords.status, 'VERIFIED'),
+    ))
+    .limit(1);
+  if (!rows[0] || !rows[0].receiptNumber) throw new AppError(404, 'Verified contribution receipt not found.');
+  return res.json({ success: true, message: 'Verified contribution receipt loaded.', data: rows[0] });
+}));
+
+router.get(
+  '/financial-reports',
+  asyncHandler(async (req, res) => {
+    const defaultStart = new Date();
+    defaultStart.setDate(1);
+    defaultStart.setMonth(defaultStart.getMonth() - 5);
+    const parseReportDate = (value: unknown, fallback: Date, field: string) => {
+      if (value === undefined) return fallback;
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        throw new AppError(400, `The ${field} report date must use YYYY-MM-DD format.`);
+      }
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+        throw new AppError(400, `The ${field} report date is invalid.`);
+      }
+      return parsed;
+    };
+    const fromDate = parseReportDate(req.query.from, defaultStart, 'start');
+    const toDate = parseReportDate(req.query.to, new Date(), 'end');
+    if (fromDate > toDate) throw new AppError(400, 'The report start date must not be after the end date.');
+    const throughEndOfDay = new Date(toDate);
+    throughEndOfDay.setUTCHours(23, 59, 59, 999);
+    const rangeStart = toDatabaseTimestamp(fromDate);
+    const rangeEnd = toDatabaseTimestamp(throughEndOfDay);
+    const byStatusAndCurrency = await db
+      .select({
+        status: schema.donations.status,
+        currency: schema.donations.currency,
+        count: sql<number>`count(*)`,
+        total: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
+      })
+      .from(schema.donations)
+      .where(or(
+        and(
+          eq(schema.donations.status, 'CONFIRMED'),
+          isNotNull(schema.donations.confirmedAt),
+          gte(schema.donations.confirmedAt, rangeStart),
+          lte(schema.donations.confirmedAt, rangeEnd),
+        ),
+        and(
+          ne(schema.donations.status, 'CONFIRMED'),
+          gte(schema.donations.createdAt, rangeStart),
+          lte(schema.donations.createdAt, rangeEnd),
+        ),
+      ))
+      .groupBy(schema.donations.status, schema.donations.currency);
+    const activityTimestamp = sql`CASE WHEN ${schema.donations.status} = 'CONFIRMED' THEN ${schema.donations.confirmedAt} ELSE ${schema.donations.createdAt} END`;
+    const monthKey = getDbDiagnostics().dialect === 'mysql'
+      ? sql<string>`DATE_FORMAT(${activityTimestamp}, '%Y-%m')`
+      : sql<string>`strftime('%Y-%m', ${activityTimestamp})`;
+    const monthlyActivity = await db
+      .select({
+        month: monthKey,
+        status: schema.donations.status,
+        count: sql<number>`count(*)`,
+      })
+      .from(schema.donations)
+      .where(or(
+        and(
+          eq(schema.donations.status, 'CONFIRMED'),
+          isNotNull(schema.donations.confirmedAt),
+          gte(schema.donations.confirmedAt, rangeStart),
+          lte(schema.donations.confirmedAt, rangeEnd),
+        ),
+        and(
+          ne(schema.donations.status, 'CONFIRMED'),
+          gte(schema.donations.createdAt, rangeStart),
+          lte(schema.donations.createdAt, rangeEnd),
+        ),
+      ))
+      .groupBy(monthKey, schema.donations.status)
+      .orderBy(monthKey);
+    const [distributionTotals] = await db
+      .select({
+        count: sql<number>`count(*)`,
+        totalUsd: sql<number>`coalesce(sum(${schema.assistanceDistributions.amountUsd}), 0)`,
+      })
+      .from(schema.assistanceDistributions)
+      .where(and(
+        gte(schema.assistanceDistributions.distributedAt, rangeStart),
+        lte(schema.assistanceDistributions.distributedAt, rangeEnd),
+      ));
+    const verifiedContributions = await db.select({
+      reference: schema.donations.donationReference,
+      date: schema.donations.confirmedAt,
+      amount: schema.donations.amount,
+      currency: schema.donations.currency,
+    }).from(schema.donations).where(and(
+      eq(schema.donations.status, 'CONFIRMED'),
+      isNotNull(schema.donations.confirmedAt),
+      gte(schema.donations.confirmedAt, rangeStart),
+      lte(schema.donations.confirmedAt, rangeEnd),
+    )).orderBy(desc(schema.donations.confirmedAt));
+    const distributionEntries = await db.select({
+      reference: schema.humanitarianCases.referenceCode,
+      resourceTitle: schema.humanitarianCases.title,
+      date: schema.assistanceDistributions.distributedAt,
+      amount: schema.assistanceDistributions.amountUsd,
+    }).from(schema.assistanceDistributions)
+      .innerJoin(schema.humanitarianCases, eq(schema.assistanceDistributions.caseId, schema.humanitarianCases.id))
+      .where(and(
+        gte(schema.assistanceDistributions.distributedAt, rangeStart),
+        lte(schema.assistanceDistributions.distributedAt, rangeEnd),
+      )).orderBy(desc(schema.assistanceDistributions.distributedAt));
+
+    return res.json({
+      success: true,
+      message: 'Aggregated financial reports loaded',
+      data: {
+        byStatusAndCurrency: byStatusAndCurrency.map((row) => ({
+          ...row,
+          count: Number(row.count),
+          total: Number(row.total),
+        })),
+        monthlyActivity: monthlyActivity.map((row) => ({ ...row, count: Number(row.count) })),
+        distributions: {
+          count: Number(distributionTotals?.count || 0),
+          totalUsd: Number(distributionTotals?.totalUsd || 0),
+        },
+        entries: [
+          ...verifiedContributions.map((row) => ({
+            kind: 'VERIFIED_CONTRIBUTION',
+            reference: row.reference,
+            resourceTitle: null,
+            date: row.date,
+            amount: Number(row.amount),
+            currency: row.currency,
+          })),
+          ...distributionEntries.map((row) => ({
+            kind: 'CONFIRMED_DISTRIBUTION',
+            reference: row.reference,
+            resourceTitle: row.resourceTitle,
+            date: row.date,
+            amount: Number(row.amount),
+            currency: 'USD',
+          })),
+        ].sort((left, right) => String(right.date || '').localeCompare(String(left.date || ''))),
+      },
+    });
+  }),
+);
+
 router.get(
   '/donations',
   asyncHandler(async (_req, res) => {
@@ -2384,9 +4036,13 @@ router.get(
         paymentChannel: schema.donations.paymentChannel,
         confirmedAt: schema.donations.confirmedAt,
         createdAt: schema.donations.createdAt,
+        externalContributionId: schema.externalContributionRecords.id,
+        bankReference: schema.externalContributionRecords.bankReference,
+        receiptNumber: schema.externalContributionRecords.receiptNumber,
       })
       .from(schema.donations)
       .leftJoin(schema.campaigns, eq(schema.donations.campaignId, schema.campaigns.id))
+      .leftJoin(schema.externalContributionRecords, eq(schema.externalContributionRecords.donationId, schema.donations.id))
       .orderBy(desc(schema.donations.createdAt));
 
     const distributions = await db
@@ -2407,7 +4063,7 @@ router.get(
 );
 
 // Requires documented external ledger reference + reconciliation audit trail.
-// NEVER permits marking an unverified donation confirmed without provider settlement or formal reconciliation record.
+// Only verified provider settlements or independent external bank evidence may create confirmed donations.
 router.post(
   '/donations/:id/reconcile',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
@@ -2424,7 +4080,7 @@ router.post(
     if (donation.status !== 'CONFIRMED') {
       throw new AppError(
         400,
-        'Unverified payments cannot be confirmed manually without verified gateway settlement callback',
+        'Unverified contributions cannot be reconciled before settlement evidence has been independently verified.',
       );
     }
 
@@ -2452,7 +4108,7 @@ router.post(
 );
 
 router.post('/donations/:id/refund', asyncHandler(async () => {
-  throw new AppError(503, 'Online payment refunds are disabled. HumanityBridge records external bank transfers only.');
+  throw new AppError(503, 'Online payment refunds are disabled. Only externally settled contributions are recorded.');
 }));
 
 
@@ -2557,6 +4213,312 @@ router.get('/bank-transfers/:id/receipt', asyncHandler(async (req, res) => {
   if (!rows[0] || !rows[0].receiptNumber) throw new AppError(404, 'Verified transfer receipt not found.');
   return res.json({ success: true, message: 'Verified transfer receipt loaded', data: rows[0] });
 }));
+
+// Centralized Communications & Correspondence Centre
+router.get(
+  '/communications',
+  asyncHandler(async (_req, res) => {
+    const [volunteers, partnerships, contacts, staff] = await Promise.all([
+      db.select({
+        id: schema.volunteerApplications.id,
+        referenceCode: schema.volunteerApplications.referenceCode,
+        fullName: schema.volunteerApplications.fullName,
+        email: schema.volunteerApplications.email,
+        phone: schema.volunteerApplications.phone,
+        region: schema.volunteerApplications.region,
+        skills: schema.volunteerApplications.skills,
+        availability: schema.volunteerApplications.availability,
+        motivation: schema.volunteerApplications.motivation,
+        country: schema.volunteerApplications.country,
+        status: schema.volunteerApplications.status,
+        priority: schema.volunteerApplications.priority,
+        assignedAdminId: schema.volunteerApplications.assignedAdminId,
+        receivedAt: schema.volunteerApplications.receivedAt,
+        readAt: schema.volunteerApplications.readAt,
+        assignedAt: schema.volunteerApplications.assignedAt,
+        reviewedAt: schema.volunteerApplications.reviewedAt,
+        respondedAt: schema.volunteerApplications.respondedAt,
+        resolvedAt: schema.volunteerApplications.resolvedAt,
+        closedAt: schema.volunteerApplications.closedAt,
+        archivedAt: schema.volunteerApplications.archivedAt,
+        lastUpdatedAt: schema.volunteerApplications.lastUpdatedAt,
+        createdAt: schema.volunteerApplications.createdAt,
+      }).from(schema.volunteerApplications).orderBy(desc(schema.volunteerApplications.createdAt)),
+      db.select({
+        id: schema.partnershipEnquiries.id,
+        referenceCode: schema.partnershipEnquiries.referenceCode,
+        organizationName: schema.partnershipEnquiries.organizationName,
+        contactName: schema.partnershipEnquiries.contactName,
+        email: schema.partnershipEnquiries.email,
+        phone: schema.partnershipEnquiries.phone,
+        country: schema.partnershipEnquiries.country,
+        organizationType: schema.partnershipEnquiries.organizationType,
+        region: schema.partnershipEnquiries.region,
+        proposalSummary: schema.partnershipEnquiries.proposalSummary,
+        status: schema.partnershipEnquiries.status,
+        priority: schema.partnershipEnquiries.priority,
+        assignedAdminId: schema.partnershipEnquiries.assignedAdminId,
+        receivedAt: schema.partnershipEnquiries.receivedAt,
+        readAt: schema.partnershipEnquiries.readAt,
+        assignedAt: schema.partnershipEnquiries.assignedAt,
+        reviewedAt: schema.partnershipEnquiries.reviewedAt,
+        respondedAt: schema.partnershipEnquiries.respondedAt,
+        resolvedAt: schema.partnershipEnquiries.resolvedAt,
+        closedAt: schema.partnershipEnquiries.closedAt,
+        archivedAt: schema.partnershipEnquiries.archivedAt,
+        lastUpdatedAt: schema.partnershipEnquiries.lastUpdatedAt,
+        createdAt: schema.partnershipEnquiries.createdAt,
+      }).from(schema.partnershipEnquiries).orderBy(desc(schema.partnershipEnquiries.createdAt)),
+      db.select({
+        id: schema.contactMessages.id,
+        referenceCode: schema.contactMessages.referenceCode,
+        name: schema.contactMessages.name,
+        email: schema.contactMessages.email,
+        phone: schema.contactMessages.phone,
+        subject: schema.contactMessages.subject,
+        message: schema.contactMessages.message,
+        category: schema.contactMessages.category,
+        priority: schema.contactMessages.priority,
+        status: schema.contactMessages.status,
+        assignedAdminId: schema.contactMessages.assignedAdminId,
+        receivedAt: schema.contactMessages.receivedAt,
+        readAt: schema.contactMessages.readAt,
+        assignedAt: schema.contactMessages.assignedAt,
+        reviewedAt: schema.contactMessages.reviewedAt,
+        respondedAt: schema.contactMessages.respondedAt,
+        resolvedAt: schema.contactMessages.resolvedAt,
+        closedAt: schema.contactMessages.closedAt,
+        archivedAt: schema.contactMessages.archivedAt,
+        lastUpdatedAt: schema.contactMessages.lastUpdatedAt,
+        createdAt: schema.contactMessages.createdAt,
+      }).from(schema.contactMessages).orderBy(desc(schema.contactMessages.createdAt)),
+      db.select({ id: schema.users.id, displayName: schema.userProfiles.displayName, email: schema.users.email })
+        .from(schema.users)
+        .leftJoin(schema.userProfiles, eq(schema.users.id, schema.userProfiles.userId)),
+    ]);
+
+    const staffNames = new Map(staff.map((user) => [user.id, user.displayName || user.email]));
+    const records = [
+      ...volunteers.map((record) => ({
+        id: record.id,
+        type: 'VOLUNTEER',
+        reference: record.referenceCode || `VOL-${(communicationTimestamp(record.createdAt) || '2026').slice(0, 4)}-${String(record.id).padStart(6, '0')}`,
+        senderName: record.fullName,
+        email: record.email,
+        phone: record.phone,
+        category: 'VOLUNTEER_APPLICATION',
+        subject: 'Volunteer application',
+        body: record.motivation,
+        status: record.status === 'PENDING' ? 'NEW' : record.status,
+        priority: record.priority || 'NORMAL',
+        assignedAdminId: record.assignedAdminId,
+        assignedAdministrator: record.assignedAdminId ? staffNames.get(record.assignedAdminId) || null : null,
+        createdAt: communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        receivedAt: communicationTimestamp(record.receivedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        readAt: communicationTimestamp(record.readAt),
+        assignedAt: communicationTimestamp(record.assignedAt),
+        reviewedAt: communicationTimestamp(record.reviewedAt),
+        respondedAt: communicationTimestamp(record.respondedAt),
+        resolvedAt: communicationTimestamp(record.resolvedAt),
+        closedAt: communicationTimestamp(record.closedAt),
+        archivedAt: communicationTimestamp(record.archivedAt),
+        lastUpdatedAt: communicationTimestamp(record.lastUpdatedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        details: { region: record.region, skills: record.skills, availability: record.availability, country: record.country },
+      })),
+      ...partnerships.map((record) => ({
+        id: record.id,
+        type: 'PARTNERSHIP',
+        reference: record.referenceCode || `PART-${(communicationTimestamp(record.createdAt) || '2026').slice(0, 4)}-${String(record.id).padStart(6, '0')}`,
+        senderName: record.contactName,
+        email: record.email,
+        phone: record.phone,
+        category: 'PARTNERSHIP_PROPOSAL',
+        subject: `${record.organizationName} partnership proposal`,
+        body: record.proposalSummary,
+        status: record.status === 'PENDING' ? 'NEW' : record.status,
+        priority: record.priority || 'NORMAL',
+        assignedAdminId: record.assignedAdminId,
+        assignedAdministrator: record.assignedAdminId ? staffNames.get(record.assignedAdminId) || null : null,
+        createdAt: communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        receivedAt: communicationTimestamp(record.receivedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        readAt: communicationTimestamp(record.readAt),
+        assignedAt: communicationTimestamp(record.assignedAt),
+        reviewedAt: communicationTimestamp(record.reviewedAt),
+        respondedAt: communicationTimestamp(record.respondedAt),
+        resolvedAt: communicationTimestamp(record.resolvedAt),
+        closedAt: communicationTimestamp(record.closedAt),
+        archivedAt: communicationTimestamp(record.archivedAt),
+        lastUpdatedAt: communicationTimestamp(record.lastUpdatedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        details: { organizationName: record.organizationName, organizationType: record.organizationType, region: record.region },
+      })),
+      ...contacts.map((record) => ({
+        id: record.id,
+        type: 'CONTACT',
+        reference: record.referenceCode || `CTR-${(communicationTimestamp(record.createdAt) || '2026').slice(0, 4)}-${String(record.id).padStart(6, '0')}`,
+        senderName: record.name,
+        email: record.email,
+        phone: record.phone,
+        category: record.category || 'GENERAL_CONTACT',
+        subject: record.subject,
+        body: record.message,
+        status: record.status,
+        priority: record.priority || 'NORMAL',
+        assignedAdminId: record.assignedAdminId,
+        assignedAdministrator: record.assignedAdminId ? staffNames.get(record.assignedAdminId) || null : null,
+        createdAt: communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        receivedAt: communicationTimestamp(record.receivedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        readAt: communicationTimestamp(record.readAt),
+        assignedAt: communicationTimestamp(record.assignedAt),
+        reviewedAt: communicationTimestamp(record.reviewedAt),
+        respondedAt: communicationTimestamp(record.respondedAt),
+        resolvedAt: communicationTimestamp(record.resolvedAt),
+        closedAt: communicationTimestamp(record.closedAt),
+        archivedAt: communicationTimestamp(record.archivedAt),
+        lastUpdatedAt: communicationTimestamp(record.lastUpdatedAt) || communicationTimestamp(record.createdAt) || new Date(0).toISOString(),
+        details: {},
+      })),
+    ].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+
+    const now = Date.now();
+    const todayStart = new Date(now).setHours(0, 0, 0, 0);
+    const stats = {
+      total: records.length,
+      unread: records.filter((record) => record.status === 'NEW' || record.status === 'UNREAD').length,
+      newToday: records.filter((record) => new Date(record.createdAt).getTime() >= todayStart).length,
+      pending: records.filter((record) => ['NEW', 'UNREAD', 'READ', 'UNDER_REVIEW', 'ASSIGNED', 'AWAITING_RESPONSE', 'FOLLOW-UP_REQUIRED'].includes(record.status)).length,
+      underReview: records.filter((record) => record.status === 'UNDER_REVIEW').length,
+      resolved: records.filter((record) => record.status === 'RESOLVED' || record.status === 'CLOSED').length,
+      volunteers: records.filter((record) => record.type === 'VOLUNTEER').length,
+      partnerships: records.filter((record) => record.type === 'PARTNERSHIP').length,
+    };
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ success: true, message: 'Communications loaded', data: { records, stats, staff } });
+  }),
+);
+
+router.get(
+  '/communications/:type/:id',
+  asyncHandler(async (req, res) => {
+    const type = String(req.params.type).toUpperCase();
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid communication ID');
+    if (!['VOLUNTEER', 'PARTNERSHIP', 'CONTACT'].includes(type)) throw new AppError(404, 'Communication not found');
+
+    const [notes, events] = await Promise.all([
+      db.select().from(schema.communicationNotes)
+        .where(and(eq(schema.communicationNotes.recordType, type), eq(schema.communicationNotes.recordId, id)))
+        .orderBy(desc(schema.communicationNotes.createdAt)),
+      db.select().from(schema.communicationEvents)
+        .where(and(eq(schema.communicationEvents.recordType, type), eq(schema.communicationEvents.recordId, id)))
+        .orderBy(desc(schema.communicationEvents.createdAt)),
+    ]);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ success: true, message: 'Communication detail loaded', data: { notes, events } });
+  }),
+);
+
+router.patch(
+  '/communications/:type/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const type = String(req.params.type).toUpperCase();
+    const id = Number(req.params.id);
+    const status = String(req.body?.status || '').toUpperCase();
+    const priority = String(req.body?.priority || '').toUpperCase();
+    const assignedAdminId = req.body?.assignedAdminId === null ? null : Number(req.body?.assignedAdminId);
+    const allowedStatuses = new Set<string>(COMMUNICATION_STATUSES);
+    if (!['VOLUNTEER', 'PARTNERSHIP', 'CONTACT'].includes(type) || !Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid communication');
+    if (!allowedStatuses.has(status)) throw new AppError(400, 'Invalid communication status');
+
+    const ts = nowUtc();
+    const statusSet: Record<string, unknown> = { status, lastUpdatedAt: ts };
+    if (status === 'READ') statusSet.readAt = ts;
+    if (status === 'ASSIGNED') statusSet.assignedAt = ts;
+    if (status === 'UNDER_REVIEW') statusSet.reviewedAt = ts;
+    if (status === 'RESPONSE_SENT') statusSet.respondedAt = ts;
+    if (status === 'RESOLVED') statusSet.resolvedAt = ts;
+    if (status === 'CLOSED') statusSet.closedAt = ts;
+    if (status === 'ARCHIVED') statusSet.archivedAt = ts;
+    if ((COMMUNICATION_PRIORITIES as readonly string[]).includes(priority)) statusSet.priority = priority;
+    if (Number.isSafeInteger(assignedAdminId) || assignedAdminId === null) statusSet.assignedAdminId = assignedAdminId;
+
+    if (type === 'VOLUNTEER') await db.update(schema.volunteerApplications).set(statusSet as any).where(eq(schema.volunteerApplications.id, id));
+    if (type === 'PARTNERSHIP') await db.update(schema.partnershipEnquiries).set(statusSet as any).where(eq(schema.partnershipEnquiries.id, id));
+    if (type === 'CONTACT') await db.update(schema.contactMessages).set(statusSet as any).where(eq(schema.contactMessages.id, id));
+
+    if (type === 'VOLUNTEER' && status === 'APPROVED') {
+      const [application] = await db.select().from(schema.volunteerApplications).where(eq(schema.volunteerApplications.id, id)).limit(1);
+      if (application) {
+        const [existing] = await db.select({ id: schema.volunteers.id }).from(schema.volunteers).where(eq(schema.volunteers.email, application.email)).limit(1);
+        if (!existing) {
+          await db.insert(schema.volunteers).values({
+            applicationId: application.id,
+            fullName: application.fullName,
+            email: application.email,
+            region: application.region,
+            specialty: application.skills,
+            status: 'ACTIVE',
+            joinedAt: ts,
+          });
+        }
+      }
+    }
+    if (type === 'PARTNERSHIP' && status === 'APPROVED') {
+      const [proposal] = await db.select().from(schema.partnershipEnquiries).where(eq(schema.partnershipEnquiries.id, id)).limit(1);
+      if (proposal) {
+        const [existing] = await db.select({ id: schema.partnerships.id })
+          .from(schema.partnerships)
+          .where(eq(schema.partnerships.enquiryId, proposal.id))
+          .limit(1);
+        if (!existing) {
+          await db.insert(schema.partnerships).values({
+            enquiryId: proposal.id,
+            organizationName: proposal.organizationName,
+            organizationType: proposal.organizationType,
+            region: proposal.region,
+            focusArea: proposal.proposalSummary.slice(0, 160),
+            status: 'ACTIVE',
+            createdAt: ts,
+          });
+        }
+      }
+    }
+
+    await db.insert(schema.communicationEvents).values({
+      recordType: type,
+      recordId: id,
+      eventType: `STATUS_${status}`,
+      actorId: req.user!.id,
+      details: JSON.stringify({ status, priority: priority || null, assignedAdminId: assignedAdminId ?? null }),
+      createdAt: ts,
+    });
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'ADMIN_COMMUNICATION_STATUS_UPDATED',
+      resourceType: 'communication',
+      resourceId: `${type}:${id}`,
+      details: { status, priority: priority || null, assignedAdminId: assignedAdminId ?? null },
+      ipAddress: req.ip,
+    });
+    return res.json({ success: true, message: 'Communication updated', data: { status, updatedAt: ts } });
+  }),
+);
+
+router.post(
+  '/communications/:type/:id/notes',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const type = String(req.params.type).toUpperCase();
+    const id = Number(req.params.id);
+    const note = String(req.body?.note || '').trim();
+    if (!['VOLUNTEER', 'PARTNERSHIP', 'CONTACT'].includes(type) || !Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid communication');
+    if (note.length < 3 || note.length > 4000) throw new AppError(400, 'Note must contain 3 to 4000 characters');
+    const ts = nowUtc();
+    await db.insert(schema.communicationNotes).values({ recordType: type, recordId: id, note, authorId: req.user!.id, createdAt: ts });
+    await db.insert(schema.communicationEvents).values({ recordType: type, recordId: id, eventType: 'INTERNAL_NOTE_ADDED', actorId: req.user!.id, details: null, createdAt: ts });
+    await writeAuditLog({ actorUserId: req.user!.id, actorRole: req.user!.role, action: 'ADMIN_COMMUNICATION_NOTE_ADDED', resourceType: 'communication', resourceId: `${type}:${id}`, details: { noteLength: note.length }, ipAddress: req.ip });
+    return res.status(201).json({ success: true, message: 'Internal note added', data: { createdAt: ts } });
+  }),
+);
 
 // Volunteers, Partnerships & Assistance Requests
 router.get(
@@ -2949,14 +4911,105 @@ router.post(
 );
 
 router.get(
+  '/site-content',
+  asyncHandler(async (_req, res) => {
+    const [record] = await db.select({
+      settingValue: schema.systemSettings.settingValue,
+      updatedAt: schema.systemSettings.updatedAt,
+    }).from(schema.systemSettings)
+      .where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY))
+      .limit(1);
+    return res.json({
+      success: true,
+      message: 'Public website content loaded',
+      data: {
+        content: getAdminSiteContent(record?.settingValue),
+        updatedAt: record?.updatedAt || null,
+        isSaved: Boolean(record),
+      },
+    });
+  }),
+);
+
+router.put(
+  '/site-content',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const parsed = publicSiteContentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new AppError(400, parsed.error.issues[0]?.message || 'Website content is invalid.');
+    }
+
+    const imageMediaId = parsed.data.hero.imageMediaId;
+    if (imageMediaId !== null) {
+      const [image] = await db.select({
+        id: schema.mediaFiles.id,
+        storageScope: schema.mediaFiles.storageScope,
+      }).from(schema.mediaFiles)
+        .where(eq(schema.mediaFiles.id, imageMediaId))
+        .limit(1);
+      if (!image || image.storageScope !== 'PUBLIC_SITE') {
+        throw new AppError(400, 'Select the homepage image from the approved website media library.');
+      }
+      const meaningfulCharacters = Array.from(parsed.data.hero.imageAltText)
+        .filter((character) => character.toLowerCase() !== character.toUpperCase()).length;
+      if (parsed.data.hero.imageAltText.trim().length < 10 || meaningfulCharacters < 3) {
+        throw new AppError(400, 'Provide a meaningful alternative description for the homepage image.');
+      }
+    } else if (parsed.data.hero.imageAltText) {
+      throw new AppError(400, 'Remove the homepage image description when no image is selected.');
+    }
+
+    const ts = nowUtc();
+    const settingValue = JSON.stringify(parsed.data);
+    await db.transaction(async (tx) => {
+      const [record] = await tx.select({ settingKey: schema.systemSettings.settingKey })
+        .from(schema.systemSettings)
+        .where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY))
+        .limit(1);
+      if (record) {
+        await tx.update(schema.systemSettings).set({
+          settingValue,
+          isPublic: true,
+          updatedBy: req.user!.id,
+          updatedAt: ts,
+        }).where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY));
+      } else {
+        await tx.insert(schema.systemSettings).values({
+          settingKey: PUBLIC_SITE_CONTENT_SETTING_KEY,
+          settingValue,
+          isPublic: true,
+          updatedBy: req.user!.id,
+          updatedAt: ts,
+        });
+      }
+    });
+
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'ADMIN_PUBLIC_SITE_CONTENT_UPDATED',
+      resourceType: 'system_settings',
+      resourceId: PUBLIC_SITE_CONTENT_SETTING_KEY,
+      details: { heroImageMediaId: imageMediaId },
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Public website content saved.',
+      data: { updatedAt: ts },
+    });
+  }),
+);
+
+router.get(
   '/settings',
   asyncHandler(async (_req, res) => {
-    const [settings, backups, messages] = await Promise.all([
+    const [settings, backups] = await Promise.all([
       db.select().from(schema.systemSettings),
       db.select().from(schema.backupRecords).orderBy(desc(schema.backupRecords.recordedAt)).limit(10),
-      db.select().from(schema.contactMessages).orderBy(desc(schema.contactMessages.createdAt)).limit(20),
     ]);
-    return res.json({ success: true, message: 'System settings loaded', data: { settings, backups, messages } });
+    return res.json({ success: true, message: 'System settings loaded', data: { settings, backups } });
   }),
 );
 

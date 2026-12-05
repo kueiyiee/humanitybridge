@@ -36,8 +36,15 @@ export const env = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
 };
 
-export function validateProductionEnvironment(): void {
-  if (!isProduction) return;
+export function validateEnvironment(): void {
+  if (!isProduction) {
+    if (!process.env.CSRF_SECRET || process.env.CSRF_SECRET.length < 32) {
+      throw new Error(
+        'Development requires a stable CSRF_SECRET of at least 32 characters. Generate one once and keep it in .env across restarts.',
+      );
+    }
+    return;
+  }
 
   if (!['local', 's3'].includes(env.mediaStorageProvider)) {
     throw new Error('MEDIA_STORAGE_PROVIDER must be either local or s3.');

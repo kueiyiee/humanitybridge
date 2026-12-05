@@ -89,13 +89,13 @@ export function createApiApp() {
       await checkDatabaseConnection();
       return res.status(200).json({
         success: true,
-        message: 'HumanityBridge API healthy',
+        message: 'HumanityBridge SS API healthy',
         data: { status: 'ok', timestamp: new Date().toISOString(), database: getDbDiagnostics() },
       });
     } catch {
       return res.status(503).json({
         success: false,
-        message: 'HumanityBridge API is not ready',
+        message: 'HumanityBridge SS API is not ready',
         data: { status: 'unavailable', timestamp: new Date().toISOString() },
       });
     }
@@ -107,10 +107,10 @@ export function createApiApp() {
   app.use('/api/v1', publicRoutes);
   app.use('/api/v1', publicContentRoutes);
   app.use('/api/v1', donationRoutes);
-  app.use('/api/v1/coordinator', coordinatorRoutes);
   app.use('/api/v1/coordinator/cms-content', coordinatorContentRoutes);
-  app.use('/api/v1/admin', adminRoutes);
+  app.use('/api/v1/coordinator', coordinatorRoutes);
   app.use('/api/v1/admin/cms-content', adminContentRoutes);
+  app.use('/api/v1/admin', adminRoutes);
   app.use('/api/v1/admin/documents', adminDocumentRoutes);
   app.use('/api/v1/public/documents', publicDocumentRoutes);
   app.use('/api/v1/media', mediaRoutes);

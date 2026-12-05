@@ -4,34 +4,41 @@
 
 :root {
   color-scheme: light;
-  --hb-bg: #f0f2f3;
-  --hb-bg-deep: #e6e9eb;
-  --hb-text: #252b2f;
-  --hb-text-strong: #141a1e;
-  --hb-muted: #657078;
-  --hb-subtle: #879198;
-  --hb-border: rgb(61 73 81 / 15%);
-  --hb-accent: #5b91a5;
-  --hb-accent-strong: #386f84;
-  --hb-accent-soft: rgb(91 145 165 / 12%);
-  --hb-primary: #252c31;
-  --hb-primary-hover: #151b1f;
+  --hb-bg: #f4f7f9;
+  --hb-bg-deep: #e8eef2;
+  --hb-text: #263846;
+  --hb-text-strong: #0b1f35;
+  --hb-muted: #5d6e7c;
+  --hb-subtle: #82919c;
+  --hb-border: rgb(11 31 53 / 13%);
+  --hb-accent: #00a8cf;
+  --hb-accent-strong: #007b9a;
+  --hb-accent-soft: rgb(0 168 207 / 11%);
+  --hb-primary: #0b1f35;
+  --hb-primary-hover: #123b5d;
   --hb-app-background:
-    radial-gradient(ellipse at 12% 4%, rgb(167 188 198 / 22%), transparent 38%),
-    radial-gradient(ellipse at 88% 10%, rgb(194 205 211 / 20%), transparent 36%),
-    linear-gradient(145deg, #fafbfb 0%, #f0f3f4 54%, #e8ecee 100%);
-  --hb-glass: rgb(255 255 255 / 54%);
-  --hb-glass-strong: rgb(255 255 255 / 82%);
-  --hb-glass-border: rgb(255 255 255 / 78%);
+    radial-gradient(ellipse at 12% 4%, rgb(0 168 207 / 7%), transparent 38%),
+    radial-gradient(ellipse at 88% 10%, rgb(11 31 53 / 5%), transparent 36%),
+    linear-gradient(145deg, #fbfcfd 0%, #f2f6f8 54%, #eaf0f3 100%);
+  --hb-glass: rgb(255 255 255 / 76%);
+  --hb-glass-strong: rgb(255 255 255 / 94%);
+  --hb-glass-border: rgb(11 31 53 / 10%);
   --hb-glass-shadow:
-    0 22px 60px -42px rgb(24 35 42 / 28%),
-    inset 0 1px 0 rgb(255 255 255 / 78%);
-  --hb-blur: 22px;
+    0 18px 44px -34px rgb(11 31 53 / 22%),
+    inset 0 1px 0 rgb(255 255 255 / 88%);
+  --hb-blur: 18px;
   --hb-ease: cubic-bezier(.2,.75,.25,1);
+  --hb-space-unit: .25rem;
+  --hb-radius-control: .7rem;
+  --hb-radius-panel: 1rem;
+  --hb-control-height: 2.75rem;
   --hb-motion-duration-quick: 160ms;
   --hb-motion-duration-page: 260ms;
   --hb-motion-duration-reveal: 420ms;
   --hb-motion-duration-number: 640ms;
+  --hb-about-card-bg: #ffffff;
+  --hb-about-card-border: rgb(11 31 53 / 13%);
+  --hb-about-card-glow: rgb(0 168 207 / 8%);
 
   /* Compatibility tokens used by existing components. */
   --color-primary: var(--hb-text-strong);
@@ -45,7 +52,7 @@
   --hb-brand-primary: var(--hb-primary);
   --hb-brand-primary-hover: var(--hb-primary-hover);
   --hb-brand-link: var(--hb-accent-strong);
-  --hb-brand-accent: #91b8c7;
+  --hb-brand-accent: #8ccddd;
   --hb-dashboard-background: var(--hb-app-background);
   --hb-glass-surface: var(--hb-glass);
   --hb-motion-ease: var(--hb-ease);
@@ -53,29 +60,32 @@
 
 .dark {
   color-scheme: dark;
-  --hb-bg: #0b0f12;
-  --hb-bg-deep: #11171b;
-  --hb-text: #e2e8eb;
-  --hb-text-strong: #f5f7f8;
-  --hb-muted: #a4afb5;
-  --hb-subtle: #7e8b92;
-  --hb-border: rgb(213 226 232 / 13%);
-  --hb-accent: #9bc6d5;
-  --hb-accent-strong: #b8dce7;
-  --hb-accent-soft: rgb(130 185 207 / 13%);
-  --hb-primary: #dce6ea;
+  --hb-bg: #081421;
+  --hb-bg-deep: #102234;
+  --hb-text: #dce7ee;
+  --hb-text-strong: #f5f9fc;
+  --hb-muted: #b1c0cb;
+  --hb-subtle: #8ca1b0;
+  --hb-border: rgb(214 231 241 / 13%);
+  --hb-accent: #00bceb;
+  --hb-accent-strong: #73d9f2;
+  --hb-accent-soft: rgb(0 188 235 / 14%);
+  --hb-primary: #e4f0f5;
   --hb-primary-hover: #ffffff;
   --hb-app-background:
-    radial-gradient(ellipse at 12% 4%, rgb(63 105 122 / 19%), transparent 40%),
-    radial-gradient(ellipse at 88% 12%, rgb(54 83 97 / 17%), transparent 38%),
-    linear-gradient(145deg, #080b0d 0%, #10171b 55%, #182127 100%);
-  --hb-glass: rgb(18 27 32 / 56%);
-  --hb-glass-strong: rgb(18 29 35 / 88%);
-  --hb-glass-border: rgb(221 236 242 / 13%);
+    radial-gradient(ellipse at 12% 4%, rgb(0 188 235 / 9%), transparent 40%),
+    radial-gradient(ellipse at 88% 12%, rgb(56 92 121 / 14%), transparent 38%),
+    linear-gradient(145deg, #07111d 0%, #0b1b2a 55%, #10273a 100%);
+  --hb-glass: rgb(12 30 46 / 76%);
+  --hb-glass-strong: rgb(12 30 46 / 94%);
+  --hb-glass-border: rgb(221 236 242 / 12%);
   --hb-glass-shadow:
-    0 24px 70px -42px rgb(0 0 0 / 72%),
+    0 22px 62px -40px rgb(0 0 0 / 64%),
     inset 0 1px 0 rgb(255 255 255 / 6%);
   --color-success: #a4c7bb;
+  --hb-about-card-bg: #0b1b2a;
+  --hb-about-card-border: rgb(214 231 241 / 14%);
+  --hb-about-card-glow: rgb(0 188 235 / 11%);
 }
 
 html {
@@ -86,7 +96,7 @@ html {
 }
 
 body {
-  min-width: 320px;
+  min-width: 0;
   min-height: 100vh;
   background: var(--hb-app-background);
   background-attachment: fixed;
@@ -271,7 +281,7 @@ body {
 }
 
 
-/* Public homepage: translate legacy section utilities into the current neutral brand. */
+/* Public homepage: translate legacy section utilities into the current navy and cyan brand. */
 .hb-home[class*="bg-[#"] {
   background: transparent !important;
   color: var(--hb-text) !important;
@@ -348,4 +358,19 @@ body {
   background: var(--hb-accent-soft) !important;
   color: var(--hb-text-strong) !important;
   box-shadow: inset 2px 0 0 var(--hb-accent);
+}
+
+.hb-public-shell main :is(input, select, textarea),
+.hb-dashboard-shell main :is(input, select, textarea) {
+  border-radius: var(--hb-radius-control);
+}
+
+.hb-public-shell main :is(button, [role="button"]),
+.hb-dashboard-shell main :is(button, [role="button"]) {
+  border-radius: var(--hb-radius-control);
+}
+
+@media (max-width: 767px) {
+  .hb-public-shell main :is(button, [role="button"]),
+  .hb-dashboard-shell main :is(button, [role="button"]) { min-height: var(--hb-control-height); }
 }

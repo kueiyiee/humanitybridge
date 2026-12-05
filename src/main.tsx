@@ -4,5 +4,6 @@ import './index.css';
 
 import './styles/unified-theme.css';
 import './styles/admin-console.css';
+import './styles/public-site.css';
 
 createRoot(document.getElementById('root')!).render(<App />);

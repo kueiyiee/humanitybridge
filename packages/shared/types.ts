@@ -52,7 +52,6 @@ export const STORY_STATUSES = [
   'SUBMITTED',
   'UNDER_REVIEW',
   'REVISION_REQUESTED',
-  'RESUBMITTED',
   'APPROVED',
   'SCHEDULED',
   'PUBLISHED',
@@ -67,15 +66,17 @@ export const CAMPAIGN_STATUSES = [
   'DRAFT',
   'PENDING_APPROVAL',
   'APPROVED',
+  'SCHEDULED',
   'ACTIVE',
   'PAUSED',
   'COMPLETED',
   'CANCELLED',
-  'REJECTED',
   'ARCHIVED',
-  'CLOSED',
 ] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
+
+export const SUPPORTED_CAMPAIGN_CURRENCIES = ['USD', 'ETB', 'SSP', 'KES', 'UGX'] as const;
+export type CampaignCurrency = (typeof SUPPORTED_CAMPAIGN_CURRENCIES)[number];
 
 export const ARTICLE_STATUSES = [
   'DRAFT',
@@ -89,6 +90,9 @@ export const ARTICLE_STATUSES = [
 export type ArticleStatus = (typeof ARTICLE_STATUSES)[number];
 
 export const CMS_CONTENT_TYPES = [
+  'GENERAL_POST',
+  'NEWS_ANNOUNCEMENT',
+  'CAMPAIGN',
   'ANNOUNCEMENT',
   'PROJECT',
   'EVENT',
@@ -116,6 +120,9 @@ export const CMS_CONTENT_STATUSES = [
 export type CmsContentStatus = (typeof CMS_CONTENT_STATUSES)[number];
 
 export const CMS_CONTENT_SECTIONS: Record<CmsContentType, { label: string; path: string }> = {
+  GENERAL_POST: { label: 'General Post', path: 'community' },
+  NEWS_ANNOUNCEMENT: { label: 'News & Announcement', path: 'news' },
+  CAMPAIGN: { label: 'Campaign', path: 'campaigns-publications' },
   ANNOUNCEMENT: { label: 'Announcements', path: 'announcements' },
   PROJECT: { label: 'Projects & Programmes', path: 'projects' },
   EVENT: { label: 'Events & Activities', path: 'events' },
@@ -149,11 +156,42 @@ export const ASSISTANCE_REQUEST_STATUSES = [
 ] as const;
 export type AssistanceRequestStatus = (typeof ASSISTANCE_REQUEST_STATUSES)[number];
 
-export interface ApiResponse<T = unknown> {
+export const COMMUNICATION_STATUSES = [
+  'NEW',
+  'UNREAD',
+  'READ',
+  'UNDER_REVIEW',
+  'ASSIGNED',
+  'AWAITING_RESPONSE',
+  'RESPONSE_SENT',
+  'FOLLOW-UP_REQUIRED',
+  'RESOLVED',
+  'CLOSED',
+  'ARCHIVED',
+  'SPAM',
+  'APPROVED',
+  'REJECTED',
+] as const;
+export type CommunicationStatus = (typeof COMMUNICATION_STATUSES)[number];
+
+export const COMMUNICATION_CATEGORIES = [
+  'GENERAL_CONTACT',
+  'VOLUNTEER_APPLICATION',
+  'PARTNERSHIP_PROPOSAL',
+  'PROGRAMME_INQUIRY',
+  'SUPPORT_REQUEST',
+  'OTHER',
+] as const;
+export type CommunicationCategory = (typeof COMMUNICATION_CATEGORIES)[number];
+
+export const COMMUNICATION_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type CommunicationPriority = (typeof COMMUNICATION_PRIORITIES)[number];
+
+export interface ApiResponse<T = unknown, M = Record<string, unknown>> {
   success: boolean;
   message: string;
   data: T;
-  meta?: {
+  meta?: M & {
     page?: number;
     limit?: number;
     total?: number;
@@ -255,6 +293,7 @@ export const ROLE_PERMISSIONS: Record<DashboardRole, readonly string[]> = {
   SAFEGUARDING_OFFICER: [
     'admin:dashboard:read',
     'admin:stories:moderate',
+    'admin:safeguarding:manage',
   ],
   PUBLISHER: [
     'admin:dashboard:read',
@@ -288,7 +327,9 @@ export const ROLE_PERMISSIONS: Record<DashboardRole, readonly string[]> = {
     'coordinator:stories:read_own',
     'coordinator:content:submit',
     'coordinator:assistance:submit',
+    'coordinator:contributions:submit',
     'coordinator:reports:submit',
+    'coordinator:campaigns:report',
     'coordinator:notifications:read',
     'coordinator:profile:manage',
   ],

@@ -12,9 +12,9 @@ export function PrivacyPolicyPage() {
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <h1 className="font-editorial text-4xl font-semibold text-[#0B1F3A] dark:text-white">Privacy Policy</h1>
-      <p className="text-sm text-[#748196] dark:text-slate-400">HumanityBridge Data Protection & Beneficiary Confidentiality Charter</p>
+      <p className="text-sm text-[#748196] dark:text-slate-400">HumanityBridge SS Data Protection & Beneficiary Confidentiality Charter</p>
       <div className="space-y-4 text-base text-slate-700 dark:text-slate-200 leading-relaxed">
-        <p>HumanityBridge separates public humanitarian storytelling from private case administration records. Personal telephone numbers, exact residential coordinates, and sensitive documents are never published or exposed via public APIs.</p>
+        <p>HumanityBridge SS separates public humanitarian storytelling from private case administration records. Personal telephone numbers, exact residential coordinates, and sensitive documents are never published or exposed via public APIs.</p>
         <p>Authentication relies on HTTP-only session cookies, Argon2id password hashing, and server-side CSRF validation. Individuals may request access, anonymization, or consent withdrawal through the Safeguarding & Privacy Centre.</p>
       </div>
     </div>
@@ -26,7 +26,7 @@ export function TermsPage() {
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <h1 className="font-editorial text-4xl font-semibold text-[#0B1F3A] dark:text-white">Terms & Conditions</h1>
       <div className="space-y-4 text-base text-slate-700 dark:text-slate-200 leading-relaxed">
-        <p>Use of HumanityBridge public resources and coordinator portals is governed by strict adherence to human dignity, truthful documentation, and zero tolerance for exploitation or misrepresentation.</p>
+        <p>Use of HumanityBridge SS public resources and coordinator portals is governed by strict adherence to human dignity, truthful documentation, and zero tolerance for exploitation or misrepresentation.</p>
         <p>Community Coordinator accounts require Platform Administrator vetting. Unauthorized attempts to access confidential records or bypass verification workflows result in immediate suspension and audit logging.</p>
       </div>
     </div>
@@ -38,7 +38,7 @@ export function TransparencyPolicyPage() {
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 space-y-6">
       <h1 className="font-editorial text-4xl font-semibold text-[#0B1F3A] dark:text-white">Donation Transparency Policy</h1>
       <div className="space-y-4 text-base text-slate-700 dark:text-slate-200 leading-relaxed">
-        <p>Every contribution initiated on HumanityBridge receives a unique donation reference. No contribution is marked confirmed or counted toward campaign totals until an authorised gateway settlement webhook is cryptographically verified and deduplicated.</p>
+        <p>Every contribution initiated on HumanityBridge SS receives a unique donation reference. No contribution is marked confirmed or counted toward campaign totals until an authorised gateway settlement webhook is cryptographically verified and deduplicated.</p>
         <p>All refunds, disbursements, and external reconciliations require Platform Administrator authorization and generate immutable financial audit entries.</p>
       </div>
     </div>

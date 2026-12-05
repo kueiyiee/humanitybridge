@@ -4,9 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, CalendarDays, MapPin } from 'lucide-react';
 import { CMS_CONTENT_SECTIONS, type CmsContentType } from '../../../packages/shared/types';
 import { apiRequest } from '../../services/api';
+import { formatOrganizationDate } from '../../utils/dateTime';
+import { getYouTubeEmbedUrl } from '../../utils/youtube';
 
 type CmsPublicRecord = {
   id: number;
+  publicationReference: string | null;
   type: CmsContentType;
   slug: string;
   title: string;
@@ -112,7 +115,7 @@ function RichContent({ body }: { body: CmsPublicRecord['body'] }) {
 
 function usePageMetadata(title?: string | null, description?: string | null) {
   useEffect(() => {
-    if (title) document.title = `${title} | HumanityBridge`;
+    if (title) document.title = `${title} | HumanityBridge SS`;
     if (!description) return;
     let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
     const created = !meta;
@@ -130,7 +133,7 @@ function usePageMetadata(title?: string | null, description?: string | null) {
 
 function PublishedDate({ value }: { value: string | null }) {
   if (!value) return null;
-  return <time dateTime={value} className="inline-flex items-center gap-1.5"><CalendarDays className="h-4 w-4" />{new Date(value).toLocaleDateString()}</time>;
+  return <time dateTime={value} className="inline-flex items-center gap-1.5"><CalendarDays className="h-4 w-4" />{formatOrganizationDate(value)}</time>;
 }
 
 export function CmsContentListingPage({ type }: { type: CmsContentType }) {
@@ -140,12 +143,12 @@ export function CmsContentListingPage({ type }: { type: CmsContentType }) {
     queryFn: () => apiRequest<CmsPublicRecord[]>(`/cms-content/${type}`),
   });
   const records = data?.data || [];
-  usePageMetadata(section.label, `Latest ${section.label.toLowerCase()} from HumanityBridge.`);
+  usePageMetadata(section.label, `Latest ${section.label.toLowerCase()} from HumanityBridge SS.`);
 
   return (
     <main className="mx-auto min-h-[65vh] max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
       <header className="mb-9 max-w-3xl">
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">HumanityBridge · Public information</p>
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">HumanityBridge SS · Public information</p>
         <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-900 dark:text-white">{section.label}</h1>
       </header>
       {isLoading ? <p role="status" className="py-12 text-center text-slate-500">Loading published content…</p> :
@@ -159,6 +162,7 @@ export function CmsContentListingPage({ type }: { type: CmsContentType }) {
                     <div className="flex flex-wrap gap-3 text-xs text-slate-500">
                       {record.category && <span className="font-semibold">{record.category}</span>}
                       <PublishedDate value={record.publishedAt} />
+                      {record.publicationReference && <span className="font-semibold tabular-nums">{record.publicationReference}</span>}
                     </div>
                     <h2 className="mt-3 text-xl font-semibold text-slate-900 dark:text-white">{record.title}</h2>
                     {record.subtitle && <p className="mt-1 text-sm font-medium text-slate-600 dark:text-slate-300">{record.subtitle}</p>}
@@ -181,6 +185,7 @@ export function CmsContentDetailPage({ type }: { type: CmsContentType }) {
     enabled: Boolean(slug),
   });
   const record = data?.data;
+  const attachments = Array.isArray(record?.attachments) ? record.attachments : [];
   usePageMetadata(record?.seoTitle || record?.title, record?.seoDescription || record?.summary);
 
   if (isLoading) return <main className="mx-auto min-h-[65vh] max-w-4xl px-5 py-16 text-center text-slate-500">Loading published content…</main>;
@@ -199,13 +204,32 @@ export function CmsContentDetailPage({ type }: { type: CmsContentType }) {
         <h1 className="mt-4 text-4xl font-semibold leading-tight tracking-tight text-slate-900 dark:text-white sm:text-5xl">{record.title}</h1>
         {record.subtitle && <p className="mt-4 text-xl leading-8 text-slate-600 dark:text-slate-300">{record.subtitle}</p>}
         {record.coverImageUrl && <img src={record.coverImageUrl} alt={record.coverAltText || record.title} className="mt-8 max-h-[34rem] w-full rounded-2xl object-cover" />}
+        {record.externalUrl && getYouTubeEmbedUrl(record.externalUrl) && (
+          <div className="mt-8 aspect-video overflow-hidden rounded-2xl bg-slate-950">
+            <iframe
+              title={`${record.title} video`}
+              src={getYouTubeEmbedUrl(record.externalUrl)!}
+              className="h-full w-full"
+              allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              loading="lazy"
+              sandbox="allow-scripts allow-same-origin allow-presentation"
+              allowFullScreen
+            />
+          </div>
+        )}
+        {record.externalUrl && getYouTubeEmbedUrl(record.externalUrl) && (
+          <a href={record.externalUrl} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 text-sm font-semibold underline underline-offset-2">
+            Watch on YouTube <ArrowRight className="h-4 w-4" />
+          </a>
+        )}
         {record.summary && <p className="mt-8 border-l-2 border-slate-300 pl-5 text-lg leading-8 text-slate-600 dark:border-slate-600 dark:text-slate-300">{record.summary}</p>}
         <div className="mt-8"><RichContent body={record.body} /></div>
-        {record.attachments.length > 0 && (
+        {attachments.length > 0 && (
           <section className="mt-10 border-t border-slate-200 pt-6 dark:border-slate-800">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Related files</h2>
             <ul className="mt-3 space-y-2">
-              {record.attachments.filter((file) => isSafeLink(file.url)).map((file) => <li key={file.url}><a href={file.url} target="_blank" rel="noreferrer" className="text-sm font-medium underline underline-offset-2">{file.name}</a></li>)}
+              {attachments.filter((file) => isSafeLink(file.url)).map((file) => <li key={file.url}><a href={file.url} target="_blank" rel="noreferrer" className="text-sm font-medium underline underline-offset-2">{file.name}</a></li>)}
             </ul>
           </section>
         )}

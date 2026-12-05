@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { db, schema, nowUtc } from '../../db/index';
+import { db, schema, nowUtc, toDatabaseTimestamp } from '../../db/index';
 import {
   createAssistanceRequestSchema,
+  createCampaignImpactReportSchema,
   createCaseSchema,
   createFieldReportSchema,
   createStorySchema,
@@ -337,7 +338,9 @@ router.post('/bank-transfers', asyncHandler(async (req: AuthenticatedRequest, re
     throw new AppError(400, 'Complete all required transfer fields with valid values and attach bank evidence.');
   }
   const transferDate = new Date(`${transferDateInput}T12:00:00.000Z`);
-  if (Number.isNaN(transferDate.getTime()) || transferDate.getTime() > Date.now()) {
+  if (Number.isNaN(transferDate.getTime()) ||
+      transferDate.toISOString().slice(0, 10) !== transferDateInput ||
+      transferDate.getTime() > Date.now()) {
     throw new AppError(400, 'Transfer date must be valid and cannot be in the future.');
   }
   const caseRows = await db.select().from(schema.humanitarianCases).where(eq(schema.humanitarianCases.id, caseId)).limit(1);
@@ -358,7 +361,7 @@ router.post('/bank-transfers', asyncHandler(async (req: AuthenticatedRequest, re
   const ts = nowUtc();
   await db.insert(schema.bankTransferRecords).values({
     caseId, beneficiaryName: targetCase.beneficiaryFullName, bankName, bankReference, amount, currency,
-    transferDate: transferDate.toISOString(), recipientAccountLast4: recipientAccountLast4 || null,
+    transferDate: toDatabaseTimestamp(transferDate), recipientAccountLast4: recipientAccountLast4 || null,
     purpose, notes, evidenceMediaId, status: 'PENDING_REVIEW', recordedBy: req.user!.id, createdAt: ts, updatedAt: ts,
   });
   await writeAuditLog({
@@ -386,6 +389,187 @@ router.get('/bank-transfers/:id/receipt', asyncHandler(async (req: Authenticated
     .limit(1);
   if (!rows[0] || !rows[0].receiptNumber) throw new AppError(404, 'Verified transfer receipt not found.');
   return res.json({ success: true, message: 'Verified transfer receipt loaded', data: rows[0] });
+}));
+
+router.get('/external-contributions', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const rows = await db.select({
+    id: schema.externalContributionRecords.id,
+    donationReference: schema.donations.donationReference,
+    campaignTitle: schema.campaigns.title,
+    amount: schema.donations.amount,
+    currency: schema.donations.currency,
+    donorName: schema.donations.donorName,
+    isAnonymous: schema.donations.isAnonymous,
+    bankName: schema.externalContributionRecords.bankName,
+    bankReference: schema.externalContributionRecords.bankReference,
+    transferDate: schema.externalContributionRecords.transferDate,
+    notes: schema.externalContributionRecords.notes,
+    status: schema.externalContributionRecords.status,
+    verificationNotes: schema.externalContributionRecords.verificationNotes,
+    receiptNumber: schema.externalContributionRecords.receiptNumber,
+    evidenceMediaId: schema.externalContributionRecords.evidenceMediaId,
+    createdAt: schema.externalContributionRecords.createdAt,
+  }).from(schema.externalContributionRecords)
+    .innerJoin(schema.donations, eq(schema.externalContributionRecords.donationId, schema.donations.id))
+    .leftJoin(schema.campaigns, eq(schema.donations.campaignId, schema.campaigns.id))
+    .where(eq(schema.externalContributionRecords.submittedBy, req.user!.id))
+    .orderBy(desc(schema.externalContributionRecords.createdAt));
+  return res.json({ success: true, message: 'Your external contributions loaded.', data: rows });
+}));
+
+router.post('/external-contributions', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const donorName = String(req.body?.donorName || '').trim();
+  const donorEmail = String(req.body?.donorEmail || '').trim().toLowerCase();
+  const amount = Number(req.body?.amount);
+  const currency = String(req.body?.currency || '').trim().toUpperCase();
+  const bankName = String(req.body?.bankName || '').trim();
+  const bankReference = String(req.body?.bankReference || '').trim();
+  const transferDateInput = String(req.body?.transferDate || '').trim();
+  const notes = String(req.body?.notes || '').trim();
+  const evidenceMediaId = Number(req.body?.evidenceMediaId);
+  const isAnonymous = req.body?.isAnonymous === true;
+  const campaignIdInput = req.body?.campaignId;
+  const campaignId = campaignIdInput === undefined || campaignIdInput === null || campaignIdInput === ''
+    ? null
+    : Number(campaignIdInput);
+
+  if (!donorName || donorName.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(donorEmail) ||
+      donorEmail.length > 255 || !Number.isFinite(amount) || amount <= 0 || amount > 1000000000 ||
+      Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001 || !/^[A-Z]{3}$/.test(currency) ||
+      !bankName || bankName.length > 120 || bankReference.length < 4 || bankReference.length > 120 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(transferDateInput) || notes.length < 8 || notes.length > 1500 ||
+      !Number.isSafeInteger(evidenceMediaId) || evidenceMediaId < 1 ||
+      (typeof req.body?.isAnonymous !== 'boolean') ||
+      (campaignId !== null && (!Number.isSafeInteger(campaignId) || campaignId < 1))) {
+    throw new AppError(400, 'Complete the donor, transfer, and evidence fields with valid values.');
+  }
+
+  const transferDate = new Date(`${transferDateInput}T12:00:00.000Z`);
+  if (Number.isNaN(transferDate.getTime()) ||
+      transferDate.toISOString().slice(0, 10) !== transferDateInput ||
+      transferDate.getTime() > Date.now()) {
+    throw new AppError(400, 'Transfer date must be valid and cannot be in the future.');
+  }
+  if (campaignId !== null) {
+    const campaigns = await db.select({ id: schema.campaigns.id })
+      .from(schema.campaigns)
+      .where(and(
+        eq(schema.campaigns.id, campaignId),
+        eq(schema.campaigns.status, 'ACTIVE'),
+        isNull(schema.campaigns.deletedAt),
+      ))
+      .limit(1);
+    if (!campaigns[0]) throw new AppError(400, 'Select an active campaign or leave the contribution unassigned.');
+  }
+
+  const evidenceRows = await db.select().from(schema.mediaFiles)
+    .where(eq(schema.mediaFiles.id, evidenceMediaId)).limit(1);
+  const evidence = evidenceRows[0];
+  if (!evidence || evidence.storageScope !== 'PRIVATE_CASE_EVIDENCE' || evidence.uploadedBy !== req.user!.id) {
+    throw new AppError(403, 'Contribution evidence must be privately uploaded by your account.');
+  }
+  const duplicate = await db.select({ id: schema.externalContributionRecords.id })
+    .from(schema.externalContributionRecords)
+    .where(and(
+      eq(schema.externalContributionRecords.bankName, bankName),
+      eq(schema.externalContributionRecords.bankReference, bankReference),
+    ))
+    .limit(1);
+  if (duplicate[0]) throw new AppError(409, 'This bank transaction reference has already been submitted.');
+
+  const donationReference = generateReferenceCode('HB-DON');
+  const timestamp = nowUtc();
+  let externalContributionId = 0;
+  await db.transaction(async (tx) => {
+    await tx.insert(schema.donations).values({
+      donationReference,
+      campaignId,
+      caseId: null,
+      amount,
+      currency,
+      donorName,
+      donorEmail,
+      isAnonymous,
+      dedicationNote: null,
+      status: 'PENDING_REVIEW',
+      paymentChannel: 'EXTERNAL_BANK_TRANSFER',
+      confirmedAt: null,
+      createdAt: timestamp,
+    });
+    const donationRows = await tx.select({ id: schema.donations.id })
+      .from(schema.donations)
+      .where(eq(schema.donations.donationReference, donationReference))
+      .limit(1);
+    if (!donationRows[0]) throw new AppError(500, 'Contribution record could not be confirmed after saving.');
+    await tx.insert(schema.externalContributionRecords).values({
+      donationId: donationRows[0].id,
+      submittedBy: req.user!.id,
+      evidenceMediaId,
+      bankName,
+      bankReference,
+      transferDate: toDatabaseTimestamp(transferDate),
+      notes,
+      status: 'PENDING_REVIEW',
+      reviewedBy: null,
+      verificationNotes: null,
+      receiptNumber: null,
+      reviewedAt: null,
+      receiptIssuedAt: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const savedRows = await tx.select({ id: schema.externalContributionRecords.id })
+      .from(schema.externalContributionRecords)
+      .where(eq(schema.externalContributionRecords.donationId, donationRows[0].id))
+      .limit(1);
+    if (!savedRows[0]) throw new AppError(500, 'Contribution submission could not be confirmed after saving.');
+    externalContributionId = savedRows[0].id;
+  });
+
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'COORDINATOR_EXTERNAL_CONTRIBUTION_SUBMITTED',
+    resourceType: 'donation',
+    resourceId: donationReference,
+    details: { amount, currency, campaignId, bankReference, evidenceMediaId },
+    ipAddress: req.ip,
+  });
+  return res.status(201).json({
+    success: true,
+    message: 'External contribution submitted for independent review.',
+    data: { id: externalContributionId, donationReference, status: 'PENDING_REVIEW' },
+  });
+}));
+
+router.get('/external-contributions/:id/receipt', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) throw new AppError(400, 'Invalid contribution identifier.');
+  const rows = await db.select({
+    receiptNumber: schema.externalContributionRecords.receiptNumber,
+    receiptIssuedAt: schema.externalContributionRecords.receiptIssuedAt,
+    verifiedAt: schema.externalContributionRecords.reviewedAt,
+    verificationNotes: schema.externalContributionRecords.verificationNotes,
+    donationReference: schema.donations.donationReference,
+    donorName: schema.donations.donorName,
+    amount: schema.donations.amount,
+    currency: schema.donations.currency,
+    isAnonymous: schema.donations.isAnonymous,
+    campaignTitle: schema.campaigns.title,
+    bankName: schema.externalContributionRecords.bankName,
+    bankReference: schema.externalContributionRecords.bankReference,
+    transferDate: schema.externalContributionRecords.transferDate,
+  }).from(schema.externalContributionRecords)
+    .innerJoin(schema.donations, eq(schema.externalContributionRecords.donationId, schema.donations.id))
+    .leftJoin(schema.campaigns, eq(schema.donations.campaignId, schema.campaigns.id))
+    .where(and(
+      eq(schema.externalContributionRecords.id, id),
+      eq(schema.externalContributionRecords.submittedBy, req.user!.id),
+      eq(schema.externalContributionRecords.status, 'VERIFIED'),
+    ))
+    .limit(1);
+  if (!rows[0] || !rows[0].receiptNumber) throw new AppError(404, 'Verified contribution receipt not found.');
+  return res.json({ success: true, message: 'Verified contribution receipt loaded.', data: rows[0] });
 }));
 
 router.get(
@@ -563,6 +747,10 @@ router.post(
   '/reports',
   asyncHandler(async (req: AuthenticatedRequest, res) => {
     const parsed = createFieldReportSchema.parse(req.body);
+  const visitDate = new Date(parsed.visitDate);
+  if (!Number.isFinite(visitDate.getTime())) {
+    throw new AppError(400, 'Visit date must be a valid date.');
+  }
     if (parsed.caseId) {
       const caseRows = await db
         .select()
@@ -578,7 +766,7 @@ router.post(
       coordinatorId: req.user!.id,
       caseId: parsed.caseId ?? null,
       locationId: parsed.locationId,
-      visitDate: parsed.visitDate,
+      visitDate: toDatabaseTimestamp(visitDate),
       summary: parsed.summary,
       assistanceDelivered: parsed.assistanceDelivered || null,
       peopleReached: parsed.peopleReached,
@@ -616,5 +804,152 @@ router.patch(
     return res.json({ success: true, message: 'Notification marked as read', data: null });
   }),
 );
+
+router.get('/campaigns', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const rows = await db.select({
+    id: schema.campaigns.id,
+    slug: schema.campaigns.slug,
+    title: schema.campaigns.title,
+    category: schema.campaigns.category,
+    currency: schema.campaigns.currency,
+    status: schema.campaigns.status,
+    startDate: schema.campaigns.startDate,
+    endDate: schema.campaigns.endDate,
+  }).from(schema.campaignAssignments)
+    .innerJoin(schema.campaigns, eq(schema.campaignAssignments.campaignId, schema.campaigns.id))
+    .where(and(
+      eq(schema.campaignAssignments.coordinatorId, req.user!.id),
+      isNull(schema.campaignAssignments.endedAt),
+      isNull(schema.campaigns.deletedAt),
+    ))
+    .orderBy(desc(schema.campaigns.updatedAt));
+  return res.json({ success: true, message: 'Your assigned campaigns loaded', data: rows });
+}));
+
+router.get('/campaigns/:id/impact-reports', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const campaignId = Number(req.params.id);
+  if (!Number.isSafeInteger(campaignId) || campaignId < 1) throw new AppError(400, 'Invalid campaign ID');
+  const [assignment] = await db.select({ id: schema.campaignAssignments.id })
+    .from(schema.campaignAssignments)
+    .where(and(
+      eq(schema.campaignAssignments.campaignId, campaignId),
+      eq(schema.campaignAssignments.coordinatorId, req.user!.id),
+      isNull(schema.campaignAssignments.endedAt),
+    ))
+    .limit(1);
+  if (!assignment) throw new AppError(403, 'You may only access reports for campaigns assigned to you');
+  const reports = await db.select({
+    id: schema.campaignImpactReports.id,
+    actualBeneficiariesReached: schema.campaignImpactReports.actualBeneficiariesReached,
+    fundsUtilized: schema.campaignImpactReports.fundsUtilized,
+    currency: schema.campaignImpactReports.currency,
+    activitiesCompleted: schema.campaignImpactReports.activitiesCompleted,
+    outcomesAchieved: schema.campaignImpactReports.outcomesAchieved,
+    status: schema.campaignImpactReports.status,
+    verificationNotes: schema.campaignImpactReports.verificationNotes,
+    submittedAt: schema.campaignImpactReports.submittedAt,
+    verifiedAt: schema.campaignImpactReports.verifiedAt,
+  }).from(schema.campaignImpactReports)
+    .where(and(
+      eq(schema.campaignImpactReports.campaignId, campaignId),
+      eq(schema.campaignImpactReports.coordinatorId, req.user!.id),
+    ))
+    .orderBy(desc(schema.campaignImpactReports.submittedAt));
+  return res.json({ success: true, message: 'Your campaign impact reports loaded', data: reports });
+}));
+
+router.post('/campaigns/:id/impact-reports', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const campaignId = Number(req.params.id);
+  if (!Number.isSafeInteger(campaignId) || campaignId < 1) throw new AppError(400, 'Invalid campaign ID');
+  const parsed = createCampaignImpactReportSchema.parse(req.body);
+  const [campaign] = await db.select({
+    id: schema.campaigns.id,
+    status: schema.campaigns.status,
+    currency: schema.campaigns.currency,
+  }).from(schema.campaigns)
+    .where(and(eq(schema.campaigns.id, campaignId), isNull(schema.campaigns.deletedAt)))
+    .limit(1);
+  if (!campaign || !['ACTIVE', 'PAUSED', 'COMPLETED'].includes(campaign.status)) {
+    throw new AppError(404, 'Campaign is not available for coordinator impact reporting');
+  }
+  if (parsed.currency !== campaign.currency) {
+    throw new AppError(400, 'Impact report funds must use the campaign currency');
+  }
+  const [assignment] = await db.select({ id: schema.campaignAssignments.id })
+    .from(schema.campaignAssignments)
+    .where(and(
+      eq(schema.campaignAssignments.campaignId, campaignId),
+      eq(schema.campaignAssignments.coordinatorId, req.user!.id),
+      isNull(schema.campaignAssignments.endedAt),
+    ))
+    .limit(1);
+  if (!assignment) throw new AppError(403, 'Only the currently assigned coordinator may submit campaign reports');
+  if (parsed.evidenceMediaId) {
+    const [evidence] = await db.select({
+      id: schema.mediaFiles.id,
+      uploadedBy: schema.mediaFiles.uploadedBy,
+      storageScope: schema.mediaFiles.storageScope,
+    }).from(schema.mediaFiles)
+      .where(eq(schema.mediaFiles.id, parsed.evidenceMediaId))
+      .limit(1);
+    if (!evidence || evidence.storageScope !== 'PRIVATE_CAMPAIGN_EVIDENCE' ||
+      evidence.uploadedBy !== req.user!.id) {
+      throw new AppError(403, 'Impact evidence must be privately uploaded by your account for this campaign');
+    }
+    const [alreadyLinked] = await db.select({ id: schema.campaignImpactReports.id })
+      .from(schema.campaignImpactReports)
+      .where(eq(schema.campaignImpactReports.evidenceMediaId, evidence.id))
+      .limit(1);
+    if (alreadyLinked) throw new AppError(409, 'This evidence file is already attached to an impact report');
+  }
+
+  const ts = nowUtc();
+  await db.insert(schema.campaignImpactReports).values({
+    campaignId,
+    coordinatorId: req.user!.id,
+    actualBeneficiariesReached: parsed.actualBeneficiariesReached,
+    fundsUtilized: parsed.fundsUtilized,
+    currency: parsed.currency,
+    activitiesCompleted: parsed.activitiesCompleted,
+    outcomesAchieved: parsed.outcomesAchieved,
+    evidenceMediaId: parsed.evidenceMediaId || null,
+    status: 'PENDING_REVIEW',
+    verificationNotes: null,
+    verifiedBy: null,
+    submittedAt: ts,
+    verifiedAt: null,
+  });
+  const [report] = await db.select({
+    id: schema.campaignImpactReports.id,
+  }).from(schema.campaignImpactReports)
+    .where(and(
+      eq(schema.campaignImpactReports.campaignId, campaignId),
+      eq(schema.campaignImpactReports.coordinatorId, req.user!.id),
+      eq(schema.campaignImpactReports.submittedAt, ts),
+    ))
+    .orderBy(desc(schema.campaignImpactReports.id))
+    .limit(1);
+  if (!report) throw new AppError(500, 'The campaign impact report was not confirmed after submission');
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'COORDINATOR_CAMPAIGN_IMPACT_SUBMITTED',
+    resourceType: 'campaign_impact_report',
+    resourceId: report.id,
+    details: {
+      campaignId,
+      actualBeneficiariesReached: parsed.actualBeneficiariesReached,
+      fundsUtilized: parsed.fundsUtilized,
+      currency: parsed.currency,
+      evidenceAttached: Boolean(parsed.evidenceMediaId),
+    },
+    ipAddress: req.ip,
+  });
+  return res.status(201).json({
+    success: true,
+    message: 'Campaign impact report submitted for independent administrative verification',
+    data: { id: report.id, status: 'PENDING_REVIEW' },
+  });
+}));
 
 export default router;

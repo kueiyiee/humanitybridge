@@ -11,34 +11,35 @@ import { PublicLayout } from './layouts/PublicLayout';
 import { ALL_DASHBOARD_ROLES, DASHBOARD_ROLES } from '../packages/shared/types';
 import { CMS_CONTENT_SECTIONS, type CmsContentType } from '../packages/shared/types';
 
-import { HomePage } from './pages/public/HomePage';
-import { OurStoriesPage, StoryDetailsPage } from './pages/public/StoriesPages';
-import { PeopleInNeedPage, CaseDetailsPage } from './pages/public/CasesPages';
-import { CampaignsPage, CampaignDetailsPage } from './pages/public/CampaignsPages';
-import { DonatePage } from './pages/public/DonatePage';
-import { ImpactCentrePage } from './pages/public/ImpactCentrePage';
-import { DocumentVerificationPage } from './pages/public/DocumentVerificationPage';
-import {
-  AboutUsPage,
-  FAQPage,
-  GetInvolvedPage,
-  HowItWorksPage,
-  MissionVisionPage,
-} from './pages/public/InstitutionalPages';
-import { ContactPage, PartnershipPage, VolunteerPage } from './pages/public/ParticipationPages';
-import {
-  PrivacyPolicyPage,
-  SafeguardingPolicyPage,
-  TermsPage,
-  TransparencyPolicyPage,
-} from './pages/public/PolicyPages';
-import {
-  ForgotPasswordPage,
-  LoginPage,
-  ResetPasswordPage,
-  VerifyEmailPage,
-} from './pages/public/AuthPages';
-import { CmsContentDetailPage, CmsContentListingPage } from './pages/public/CmsPublicPages';
+
+const HomePage = lazy(() => import('./pages/public/HomePage').then((m) => ({ default: m.HomePage })));
+const OurStoriesPage = lazy(() => import('./pages/public/StoriesPages').then((m) => ({ default: m.OurStoriesPage })));
+const StoryDetailsPage = lazy(() => import('./pages/public/StoriesPages').then((m) => ({ default: m.StoryDetailsPage })));
+const PeopleInNeedPage = lazy(() => import('./pages/public/CasesPages').then((m) => ({ default: m.PeopleInNeedPage })));
+const CaseDetailsPage = lazy(() => import('./pages/public/CasesPages').then((m) => ({ default: m.CaseDetailsPage })));
+const CampaignsPage = lazy(() => import('./pages/public/CampaignsPages').then((m) => ({ default: m.CampaignsPage })));
+const CampaignDetailsPage = lazy(() => import('./pages/public/CampaignsPages').then((m) => ({ default: m.CampaignDetailsPage })));
+const DonatePage = lazy(() => import('./pages/public/DonatePage').then((m) => ({ default: m.DonatePage })));
+const ImpactCentrePage = lazy(() => import('./pages/public/ImpactCentrePage').then((m) => ({ default: m.ImpactCentrePage })));
+const DocumentVerificationPage = lazy(() => import('./pages/public/DocumentVerificationPage').then((m) => ({ default: m.DocumentVerificationPage })));
+const AboutUsPage = lazy(() => import('./pages/public/InstitutionalPages').then((m) => ({ default: m.AboutUsPage })));
+const FAQPage = lazy(() => import('./pages/public/InstitutionalPages').then((m) => ({ default: m.FAQPage })));
+const GetInvolvedPage = lazy(() => import('./pages/public/InstitutionalPages').then((m) => ({ default: m.GetInvolvedPage })));
+const HowItWorksPage = lazy(() => import('./pages/public/InstitutionalPages').then((m) => ({ default: m.HowItWorksPage })));
+const MissionVisionPage = lazy(() => import('./pages/public/InstitutionalPages').then((m) => ({ default: m.MissionVisionPage })));
+const ContactPage = lazy(() => import('./pages/public/ParticipationPages').then((m) => ({ default: m.ContactPage })));
+const PartnershipPage = lazy(() => import('./pages/public/ParticipationPages').then((m) => ({ default: m.PartnershipPage })));
+const VolunteerPage = lazy(() => import('./pages/public/ParticipationPages').then((m) => ({ default: m.VolunteerPage })));
+const PrivacyPolicyPage = lazy(() => import('./pages/public/PolicyPages').then((m) => ({ default: m.PrivacyPolicyPage })));
+const SafeguardingPolicyPage = lazy(() => import('./pages/public/PolicyPages').then((m) => ({ default: m.SafeguardingPolicyPage })));
+const TermsPage = lazy(() => import('./pages/public/PolicyPages').then((m) => ({ default: m.TermsPage })));
+const TransparencyPolicyPage = lazy(() => import('./pages/public/PolicyPages').then((m) => ({ default: m.TransparencyPolicyPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
+const LoginPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.LoginPage })));
+const ResetPasswordPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.ResetPasswordPage })));
+const VerifyEmailPage = lazy(() => import('./pages/public/AuthPages').then((m) => ({ default: m.VerifyEmailPage })));
+const CmsContentDetailPage = lazy(() => import('./pages/public/CmsPublicPages').then((m) => ({ default: m.CmsContentDetailPage })));
+const CmsContentListingPage = lazy(() => import('./pages/public/CmsPublicPages').then((m) => ({ default: m.CmsContentListingPage })));
 
 const AdminDashboard = lazy(() =>
   import('./pages/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
@@ -58,8 +59,8 @@ const queryClient = new QueryClient({
 
 function RouteLoader() {
   return (
-    <div className="min-h-[60vh] flex items-center justify-center text-sm text-[#748196]">
-      Loading workspace...
+    <div role="status" className="min-h-[60vh] flex items-center justify-center text-sm text-[var(--hb-muted)]">
+      Loading page…
     </div>
   );
 }
@@ -93,8 +94,8 @@ export default function App() {
                       <Route path="/get-involved" element={<PublicLayout><GetInvolvedPage /></PublicLayout>} />
                       <Route path="/volunteer" element={<PublicLayout><VolunteerPage /></PublicLayout>} />
                       <Route path="/partnerships" element={<PublicLayout><PartnershipPage /></PublicLayout>} />
-                      <Route path="/news" element={<PublicLayout><CmsContentListingPage type="PUBLICATION" /></PublicLayout>} />
-                      <Route path="/news/:slug" element={<PublicLayout><CmsContentDetailPage type="PUBLICATION" /></PublicLayout>} />
+                      <Route path="/news" element={<PublicLayout><CmsContentListingPage type="NEWS_ANNOUNCEMENT" /></PublicLayout>} />
+                      <Route path="/news/:slug" element={<PublicLayout><CmsContentDetailPage type="NEWS_ANNOUNCEMENT" /></PublicLayout>} />
                       <Route path="/contact" element={<PublicLayout><ContactPage /></PublicLayout>} />
                       <Route path="/faq" element={<PublicLayout><FAQPage /></PublicLayout>} />
                       <Route path="/policies/privacy" element={<PublicLayout><PrivacyPolicyPage /></PublicLayout>} />

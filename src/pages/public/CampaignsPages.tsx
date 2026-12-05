@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { ResilientImage } from '../../components/ResilientImage';
+import { PublicCommunityComments } from '../../components/PublicCommunityComments';
 
 interface CampaignItem {
   id: number;
@@ -23,16 +24,17 @@ interface CampaignItem {
 export function CampaignsPage() {
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['public-campaigns', status, search],
-    queryFn: () =>
-      apiRequest<CampaignItem[]>(
-        `/campaigns?status=${encodeURIComponent(status)}&q=${encodeURIComponent(search)}`,
-      ),
+    queryKey: ['public-campaigns', status, search, page],
+    queryFn: () => apiRequest<CampaignItem[], { page: number; limit: number; total: number; totalPages: number }>(
+      `/campaigns?status=${encodeURIComponent(status)}&q=${encodeURIComponent(search)}&page=${page}&limit=12`,
+    ),
   });
 
   const campaigns = data?.data || [];
+  const totalPages = Math.max(1, data?.meta?.totalPages || 1);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -51,7 +53,7 @@ export function CampaignsPage() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             placeholder="Search campaigns..."
             aria-label="Search campaigns"
             className="hb-themed-input w-full rounded-xl border py-3 pl-10 pr-4 text-sm"
@@ -62,7 +64,7 @@ export function CampaignsPage() {
             <button
               key={st || 'ALL'}
               type="button"
-              onClick={() => setStatus(st)}
+              onClick={() => { setStatus(st); setPage(1); }}
               className={`hb-filter-pill min-h-10 rounded-xl border px-4 py-2.5 text-xs font-bold tracking-wide transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--hb-accent)] ${
                 status === st ? 'hb-filter-pill-active' : ''
               }`}
@@ -131,6 +133,21 @@ export function CampaignsPage() {
           })}
         </div>
       )}
+      {!isLoading && campaigns.length > 0 && (
+        <div className="mt-8 flex items-center justify-between gap-4">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {data?.meta?.total || 0} campaigns · Page {page} of {totalPages}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} aria-label="Previous campaigns page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)} aria-label="Next campaigns page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -142,13 +159,6 @@ interface CampaignDetail extends CampaignItem {
     affectedCount: number;
     urgencyLevel: string;
     regionName: string;
-  }>;
-  recentConfirmedDonations: Array<{
-    donationReference: string;
-    amount: number;
-    currency: string;
-    donorName: string;
-    confirmedAt: string;
   }>;
 }
 
@@ -208,11 +218,11 @@ export function CampaignDetailsPage() {
             </div>
           </div>
 
-          {c.linkedCases.length > 0 && (
+          {(Array.isArray(c.linkedCases) ? c.linkedCases : []).length > 0 && (
             <div className="pt-6 border-t border-slate-200 dark:border-slate-800">
               <h2 className="font-editorial text-xl font-semibold mb-4">Linked Verified Cases</h2>
               <div className="space-y-3">
-                {c.linkedCases.map((lc) => (
+                {(Array.isArray(c.linkedCases) ? c.linkedCases : []).map((lc) => (
                   <Link
                     key={lc.referenceCode}
                     to={`/cases/${lc.referenceCode}`}
@@ -257,29 +267,17 @@ export function CampaignDetailsPage() {
           </div>
 
           <div className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <h2 className="text-sm font-semibold text-[#0B1F3A] dark:text-white mb-4">
-              Recent Confirmed Contributions
+            <h2 className="text-sm font-semibold text-[#0B1F3A] dark:text-white">
+              Transparent, privacy-respecting reporting
             </h2>
-            {c.recentConfirmedDonations.length === 0 ? (
-              <p className="text-xs text-[#748196] dark:text-slate-400">No confirmed contributions recorded yet.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                {c.recentConfirmedDonations.map((d) => (
-                  <li key={d.donationReference} className="py-2.5 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-medium text-slate-800 dark:text-slate-200">{d.donorName}</p>
-                      <p className="font-mono-tabular text-[#748196] dark:text-slate-400">{d.donationReference}</p>
-                    </div>
-                    <span className="font-mono-tabular font-semibold text-[#16865D] dark:text-[#1FA977]">
-                      ${d.amount.toLocaleString()}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <p className="mt-2 text-xs leading-relaxed text-[#748196] dark:text-slate-400">
+              The total above includes verified, confirmed contributions only. Individual supporter identities and
+              donation references are kept private.
+            </p>
           </div>
         </aside>
       </div>
+      <PublicCommunityComments resourceType="CAMPAIGN" resourceIdentifier={c.slug} />
     </div>
   );
 }

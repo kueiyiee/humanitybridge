@@ -538,7 +538,7 @@ export function AdminDocumentCentre() {
         <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div className="max-w-3xl">
             <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Governance · Registry · Verification</p>
-            <h1 className="font-editorial text-3xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-4xl">Document Centre</h1>
+            <h1 className="font-editorial text-3xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-4xl">Document Repository</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">Create, approve, issue and verify controlled organisational documents through one accountable registry.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -552,7 +552,7 @@ export function AdminDocumentCentre() {
         </div>
       </header>
 
-      <nav aria-label="Document Centre sections" className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-2 dark:border-white/10 dark:bg-black/20">
+      <nav aria-label="Document Repository sections" className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-2 dark:border-white/10 dark:bg-black/20">
         {SECTIONS.map((item) => (
           <button
             key={item.id}
@@ -865,7 +865,7 @@ export function AdminDocumentCentre() {
             onIssue={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/issue`, { method: 'POST' }))}
             onApprove={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/approve`, { method: 'POST' }))}
             onRevoke={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/revoke`, { method: 'POST', body: JSON.stringify({ reason: revokeReason }) }))}
-            onArchive={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/archive`, { method: 'POST', body: JSON.stringify({ reason: 'Archived from the Document Centre registry.' }) }))}
+            onArchive={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/archive`, { method: 'POST', body: JSON.stringify({ reason: 'Archived from the Document Repository registry.' }) }))}
             onReissue={(id, typeId) => {
               const template = templates.find((item) => item.documentTypeId === typeId && item.isActive);
               if (!template) {

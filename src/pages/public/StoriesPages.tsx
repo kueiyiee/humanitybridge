@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Search, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Search, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { ResilientImage } from '../../components/ResilientImage';
+import { PublicCommunityComments } from '../../components/PublicCommunityComments';
 import { renderStoryBody } from '../../utils/storyContent';
 
 interface StoryItem {
@@ -24,6 +25,7 @@ interface StoryItem {
 export function OurStoriesPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
+  const [page, setPage] = useState(1);
 
   const { data: taxData } = useQuery({
     queryKey: ['taxonomy'],
@@ -32,15 +34,15 @@ export function OurStoriesPage() {
   });
 
   const { data, isLoading } = useQuery({
-    queryKey: ['public-stories', category, search],
-    queryFn: () =>
-      apiRequest<StoryItem[]>(
-        `/stories?category=${encodeURIComponent(category)}&q=${encodeURIComponent(search)}`,
-      ),
+    queryKey: ['public-stories', category, search, page],
+    queryFn: () => apiRequest<StoryItem[], { page: number; limit: number; total: number; totalPages: number }>(
+      `/stories?category=${encodeURIComponent(category)}&q=${encodeURIComponent(search)}&page=${page}&limit=12`,
+    ),
   });
 
   const stories = data?.data || [];
   const categories = taxData?.data?.storyCategories || [];
+  const totalPages = Math.max(1, data?.meta?.totalPages || 1);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -52,7 +54,7 @@ export function OurStoriesPage() {
           Our Stories
         </h1>
         <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
-          Every story published on HumanityBridge carries explicit consent, safeguarding review, and verified
+          Every story published on HumanityBridge SS carries explicit consent, safeguarding review, and verified
           community context.
         </p>
       </div>
@@ -63,7 +65,7 @@ export function OurStoriesPage() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             placeholder="Search by title, region, or keyword..."
             aria-label="Search humanitarian stories"
             className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-[#00BCEB]"
@@ -73,7 +75,7 @@ export function OurStoriesPage() {
         <div className="flex flex-wrap gap-1.5">
           <button
             type="button"
-            onClick={() => setCategory('')}
+            onClick={() => { setCategory(''); setPage(1); }}
             className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
               category === ''
                 ? 'bg-[#0B1F3A] dark:bg-[#00BCEB] text-white dark:text-[#071324]'
@@ -86,7 +88,7 @@ export function OurStoriesPage() {
             <button
               key={cat.id}
               type="button"
-              onClick={() => setCategory(cat.slug)}
+              onClick={() => { setCategory(cat.slug); setPage(1); }}
               className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors ${
                 category === cat.slug
                   ? 'bg-[#0B1F3A] dark:bg-[#00BCEB] text-white dark:text-[#071324]'
@@ -150,6 +152,21 @@ export function OurStoriesPage() {
           ))}
         </div>
       )}
+      {!isLoading && stories.length > 0 && (
+        <div className="mt-8 flex items-center justify-between gap-4">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {data?.meta?.total || 0} stories · Page {page} of {totalPages}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} aria-label="Previous stories page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)} aria-label="Next stories page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -202,7 +219,7 @@ export function StoryDetailsPage() {
     }
     const previousCanonical = canonicalLink.href;
     canonicalLink.href = new URL(`/stories/${story.slug}`, window.location.origin).href;
-    document.title = `${story.title} | HumanityBridge`;
+    document.title = `${story.title} | HumanityBridge SS`;
     previous.forEach(({ element, content }) => element.setAttribute('content', content));
     return () => {
       document.title = previousTitle;
@@ -322,6 +339,7 @@ export function StoryDetailsPage() {
         </button>
         {shareMessage && <span role="status" className="text-xs text-slate-500">{shareMessage}</span>}
       </div>
+      <PublicCommunityComments resourceType="STORY" resourceIdentifier={story.slug} />
     </article>
   );
 }

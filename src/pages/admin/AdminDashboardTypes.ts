@@ -4,19 +4,25 @@ export interface AdminDashboardData {
     activeUsers: number;
     inactiveUsers: number;
     administratorUsers: number;
+    pendingUserVerification: number;
     failedLoginAttempts24h: number;
     activeCoordinators: number;
     verifiedCases: number;
     pendingCases: number;
     storiesAwaitingModeration: number;
     pendingBankTransfers: number;
+    pendingContributionsVerification: number;
+    pendingSupportContributions: number;
     activeCampaigns: number;
     completedCampaigns: number;
     confirmedDonationsCount: number;
-    confirmedDonationsUsd: number;
+    confirmedDonationsByCurrency: Array<{ currency: string; count: number; total: number }>;
+    confirmedDistributionCount: number;
     totalFundsDistributedUsd: number;
     outstandingAssistanceRequests: number;
     openSafeguardingAlerts: number;
+    pendingCommunityComments: number;
+    publishedStories: number;
   };
   systemHealth: {
     api: string;
@@ -27,7 +33,13 @@ export interface AdminDashboardData {
     publicMediaStatus: string;
     checkedAt: string;
   } | null;
-  campaignPerformance: Array<{ title: string; targetAmount: number; raisedAmount: number }>;
+  activityRange: { from: string; to: string };
+  monthlyActivity: Array<{
+    month: string;
+    verifiedContributions: number;
+    confirmedDistributions: number;
+    publishedStories: number;
+  }>;
   caseStatusBreakdown: Array<{ status: string; count: number }>;
   recentAudit: Array<{
     id: number;

@@ -1,4 +1,4 @@
-# HumanityBridge — System Architecture
+# HumanityBridge SS — System Architecture
 
 **Document status:** Current repository architecture  
 **Architecture style:** Modular monolith  
@@ -6,7 +6,7 @@
 
 ## 1. System context
 
-HumanityBridge separates three trust zones:
+HumanityBridge SS separates three trust zones:
 
 1. **Public experience** — published information, approved stories, public case summaries, campaigns, institutional content and public document verification.
 2. **Authenticated operational workspaces** — administrators, specialist reviewers and community coordinators operating within server-enforced permissions.

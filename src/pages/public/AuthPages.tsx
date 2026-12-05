@@ -1,15 +1,24 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Eye, EyeOff, Lock } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LoaderCircle,
+  LockKeyhole,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 import type { z } from 'zod';
 import {
   forgotPasswordSchema,
   loginSchema,
   resetPasswordSchema,
 } from '../../../packages/shared/validation';
-import { apiRequest } from '../../services/api';
+import { ApiClientError, apiRequest } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { DASHBOARD_ROLES } from '../../../packages/shared/types';
 import { BrandLogo } from '../../components/BrandLogo';
@@ -27,6 +36,15 @@ export function LoginPage() {
   const loginForm = useForm<LoginValues>({ resolver: zodResolver(loginSchema) });
 
   const onLogin = async (values: LoginValues) => {
+    if (mfaRequired && !/^\d{6}$/.test(values.mfaCode || '')) {
+      loginForm.setError('mfaCode', {
+        type: 'validate',
+        message: 'Enter the 6-digit authenticator code',
+      });
+      return;
+    }
+
+    loginForm.clearErrors('mfaCode');
     setError(null);
     try {
       const res = await apiRequest<{
@@ -46,103 +64,188 @@ export function LoginPage() {
       const target = res.data.user?.role === DASHBOARD_ROLES.COMMUNITY_COORDINATOR ? '/coordinator' : '/admin';
       navigate(target, { replace: true });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Sign-in failed');
+      if (e instanceof ApiClientError) {
+        setError(
+          e.status >= 500
+            ? 'The authentication service is temporarily unavailable. Please try again shortly.'
+            : e.message,
+        );
+        return;
+      }
+      setError('We could not complete authentication. Check your connection and try again.');
     }
   };
 
   return (
-    <div className="mx-auto max-w-lg px-4 py-14">
-      <div className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900/80">
-        <BrandLogo className="mx-auto mb-4 h-[48px] w-[144px]" />
-        <div className="flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
-          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-        </div>
-        <h1 className="mt-3 text-center font-editorial text-3xl font-semibold text-slate-950 dark:text-white">
-          Authorised Portal Access
-        </h1>
-        <p className="mt-3 text-center text-sm leading-6 text-slate-600 dark:text-slate-300">
-          Sign in to access your authorised HumanityBridge workspace.
-        </p>
+    <div className="hb-login relative isolate overflow-hidden bg-[#061426] text-slate-100">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -left-40 -top-40 h-[28rem] w-[28rem] rounded-full bg-[#00BCEB]/10 blur-3xl" />
+        <div className="absolute -bottom-48 right-[-8rem] h-[30rem] w-[30rem] rounded-full bg-[#164c75]/20 blur-3xl" />
+        <div className="absolute inset-0 bg-[linear-gradient(120deg,transparent_35%,rgba(255,255,255,0.025)_100%)]" />
+      </div>
 
-        {error && (
-          <div role="alert" className="mt-5 rounded-lg border border-slate-300 bg-slate-100 p-3 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
-            {error}
-          </div>
-        )}
+      <div className="relative mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-[0.95fr_1.05fr] lg:gap-16 lg:px-8 lg:py-20">
+        <section className="mx-auto w-full max-w-xl lg:mx-0">
+          <BrandLogo className="mb-9 h-11 w-[132px] sm:mb-12" />
+          <h1 className="text-xs font-bold uppercase tracking-[0.24em] text-cyan-300 sm:text-sm">
+            SECURE IDENTITY ACCESS
+          </h1>
+          <h2 className="mt-4 max-w-lg font-editorial text-3xl font-semibold leading-tight tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
+            Welcome to HumanityBridge SS
+          </h2>
+          <p className="mt-5 max-w-lg text-sm leading-7 text-slate-300 sm:text-base">
+            Authenticate your identity to access your authorised workspace.
+          </p>
 
-        <form onSubmit={loginForm.handleSubmit(onLogin)} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="login-email" className="block text-sm font-medium mb-1">Email Address</label>
-              <input
-                id="login-email"
-                type="email"
-                autoComplete="email"
-                {...loginForm.register('email')}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#071324] text-sm"
-              />
-              {loginForm.formState.errors.email && (
-                <p className="text-xs text-rose-600 mt-1">{loginForm.formState.errors.email.message}</p>
-              )}
-            </div>
+          <p
+            className="mt-8 text-xs font-semibold tracking-[0.12em] text-slate-400 sm:text-sm"
+            style={{ fontFamily: '"Plus Jakarta Sans", "Noto Sans", "Segoe UI", "Arial Unicode MS", sans-serif' }}
+          >
+            ƐGUATH LÄÄTNI TIN CAKÄM LUÄŊ KÄRƆ
+          </p>
+        </section>
 
-            <div>
-              <label htmlFor="login-password" className="block text-sm font-medium mb-1">Password</label>
-              <div className="relative">
-                <input
-                  id="login-password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  {...loginForm.register('password')}
-                  className="w-full px-3.5 py-2.5 pr-11 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((visible) => !visible)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  className="absolute right-2 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
-                </button>
+        <section className="mx-auto w-full max-w-xl lg:mx-0 lg:justify-self-end" aria-labelledby="login-form-title">
+          <div className="rounded-2xl border border-white/10 bg-[#0b1c31]/90 p-5 shadow-[0_24px_70px_-38px_rgba(0,0,0,0.8)] backdrop-blur-xl sm:p-8">
+            <div className="flex items-start gap-4">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#00BCEB]/25 bg-[#00BCEB]/10 text-cyan-300">
+                <LockKeyhole className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <p className="text-[0.65rem] font-bold uppercase tracking-[0.18em] text-slate-400">
+                  AUTHORISED PERSONNEL
+                </p>
+                <h2 id="login-form-title" className="mt-1 font-editorial text-2xl font-semibold text-white sm:text-[1.7rem]">
+                  Authentication
+                </h2>
               </div>
-              {loginForm.formState.errors.password && (
-                <p className="text-xs text-rose-600 mt-1">{loginForm.formState.errors.password.message}</p>
-              )}
             </div>
 
-            {mfaRequired && (
-              <div>
-                <label htmlFor="login-mfa" className="block text-sm font-medium mb-1">
-                  6-Digit Authenticator Code (MFA)
-                </label>
-                <input
-                  id="login-mfa"
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="000000"
-                  {...loginForm.register('mfaCode')}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-[#00BCEB] bg-white dark:bg-[#071324] text-sm font-mono-tabular"
-                />
+            <p className="mt-4 text-sm leading-6 text-slate-400">
+              Enter your registered credentials to continue.
+            </p>
+
+            {error && (
+              <div role="alert" aria-live="assertive" className="mt-5 flex gap-3 rounded-xl border border-rose-300/20 bg-rose-950/35 p-3.5 text-sm leading-5 text-rose-100">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+                <span>{error}</span>
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={loginForm.formState.isSubmitting}
-              className="w-full py-3 rounded-lg bg-slate-900 text-white text-sm font-semibold transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+            <form
+              onSubmit={loginForm.handleSubmit(onLogin)}
+              className="mt-6 space-y-5"
+              aria-busy={loginForm.formState.isSubmitting}
+              noValidate
             >
-              {loginForm.formState.isSubmitting ? 'Authenticating...' : mfaRequired ? 'Verify & Sign In' : 'Sign In'}
-            </button>
+              <div>
+                <label htmlFor="login-email" className="mb-2 block text-sm font-medium text-slate-200">
+                  Email address
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                  <input
+                    id="login-email"
+                    type="email"
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    aria-invalid={Boolean(loginForm.formState.errors.email)}
+                    aria-describedby={loginForm.formState.errors.email ? 'login-email-error' : undefined}
+                    {...loginForm.register('email')}
+                    className="w-full rounded-xl border border-white/10 bg-[#061426]/70 py-3 pl-11 pr-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-[#00BCEB]/70 focus:ring-4 focus:ring-[#00BCEB]/10 aria-[invalid=true]:border-rose-400/70"
+                  />
+                </div>
+                {loginForm.formState.errors.email && (
+                  <p id="login-email-error" className="mt-2 text-xs text-rose-300" role="alert">
+                    {loginForm.formState.errors.email.message}
+                  </p>
+                )}
+              </div>
 
-            <div className="text-center pt-2">
-              <Link to="/forgot-password" className="text-xs text-slate-600 underline underline-offset-4 hover:text-slate-950 dark:text-slate-400 dark:hover:text-white">
-                Forgot password?
-              </Link>
-            </div>
-          </form>
-        <p className="mt-6 border-t border-slate-200 pt-5 text-center text-xs leading-5 text-slate-500 dark:border-slate-800 dark:text-slate-400">
-          Access is restricted to authorised HumanityBridge personnel. Accounts and permissions are managed by the Platform Administrator.
-        </p>
+              <div>
+                <label htmlFor="login-password" className="mb-2 block text-sm font-medium text-slate-200">
+                  Password
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    aria-invalid={Boolean(loginForm.formState.errors.password)}
+                    aria-describedby={loginForm.formState.errors.password ? 'login-password-error' : undefined}
+                    {...loginForm.register('password')}
+                    className="w-full rounded-xl border border-white/10 bg-[#061426]/70 py-3 pl-11 pr-12 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-[#00BCEB]/70 focus:ring-4 focus:ring-[#00BCEB]/10 aria-[invalid=true]:border-rose-400/70"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    className="absolute right-2 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/5 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#00BCEB]"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                  </button>
+                </div>
+                {loginForm.formState.errors.password && (
+                  <p id="login-password-error" className="mt-2 text-xs text-rose-300" role="alert">
+                    {loginForm.formState.errors.password.message}
+                  </p>
+                )}
+              </div>
+
+              {mfaRequired && (
+                <div>
+                  <label htmlFor="login-mfa" className="mb-2 block text-sm font-medium text-slate-200">
+                    Authenticator code
+                  </label>
+                  <div className="relative">
+                    <ShieldCheck className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                    <input
+                      id="login-mfa"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      required
+                      aria-label="6-digit authenticator code"
+                      aria-invalid={Boolean(loginForm.formState.errors.mfaCode)}
+                      aria-describedby={loginForm.formState.errors.mfaCode ? 'login-mfa-hint login-mfa-error' : 'login-mfa-hint'}
+                      {...loginForm.register('mfaCode')}
+                      className="w-full rounded-xl border border-[#00BCEB]/40 bg-[#061426]/70 py-3 pl-11 pr-4 font-mono-tabular text-sm tracking-[0.24em] text-white outline-none transition focus:border-[#00BCEB] focus:ring-4 focus:ring-[#00BCEB]/10"
+                    />
+                  </div>
+                  <p id="login-mfa-hint" className="mt-2 text-xs text-slate-400">
+                    Enter the 6-digit code from your authenticator app.
+                  </p>
+                  {loginForm.formState.errors.mfaCode && (
+                    <p id="login-mfa-error" className="mt-2 text-xs text-rose-300" role="alert">
+                      {loginForm.formState.errors.mfaCode.message}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginForm.formState.isSubmitting}
+                className="hb-login-action inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-[#00BCEB] px-4 py-3 text-sm font-bold transition hover:bg-[#43d1f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75ddf5] disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {loginForm.formState.isSubmitting ? (
+                  <>
+                    <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    <span>{mfaRequired ? 'Verifying identity…' : 'Authenticating…'}</span>
+                  </>
+                ) : (
+                  <span>{mfaRequired ? 'Verify & Access Workspace' : 'Authenticate & Access Workspace'}</span>
+                )}
+              </button>
+            </form>
+          </div>
+        </section>
       </div>
     </div>
   );

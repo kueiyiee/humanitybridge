@@ -466,6 +466,27 @@ router.delete(
   }),
 );
 
+router.get(
+  '/mfa/status',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const rows = await db.select({
+      enabled: schema.mfaSettings.enabled,
+    }).from(schema.mfaSettings)
+      .where(eq(schema.mfaSettings.userId, req.user!.id))
+      .limit(1);
+
+    // The user flag is also checked at sign-in. Treat either missing/disabled
+    // record as disabled so a stale settings row cannot lock the account out.
+    const enabled = Boolean(req.user!.mfaEnabled && rows[0]?.enabled);
+    return res.json({
+      success: true,
+      message: 'Multi-factor authentication status retrieved',
+      data: { enabled },
+    });
+  }),
+);
+
 router.post(
   '/mfa/setup',
   requireAuth,
@@ -504,7 +525,8 @@ router.post(
       });
     }
 
-    const otpauthUri = `otpauth://totp/HumanityBridge:${encodeURIComponent(req.user!.email)}?secret=${secret}&issuer=HumanityBridge`;
+    const issuer = encodeURIComponent('HumanityBridge SS');
+    const otpauthUri = `otpauth://totp/${issuer}:${encodeURIComponent(req.user!.email)}?secret=${secret}&issuer=${issuer}`;
     return res.json({
       success: true,
       message: 'MFA secret generated. Verify a 6-digit code from your authenticator app to enable.',

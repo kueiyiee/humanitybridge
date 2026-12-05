@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, QrCode, Search, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, QrCode, Search, ShieldCheck } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { apiRequest } from '../../services/api';
+import { PublicCommunityComments } from '../../components/PublicCommunityComments';
 
 interface PublicCase {
   id: number;
@@ -26,6 +27,7 @@ export function PeopleInNeedPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [urgency, setUrgency] = useState('');
+  const [page, setPage] = useState(1);
 
   const { data: taxData } = useQuery({
     queryKey: ['taxonomy'],
@@ -34,15 +36,15 @@ export function PeopleInNeedPage() {
   });
 
   const { data, isLoading } = useQuery({
-    queryKey: ['public-cases', category, urgency, search],
-    queryFn: () =>
-      apiRequest<PublicCase[]>(
-        `/cases?category=${encodeURIComponent(category)}&urgency=${encodeURIComponent(urgency)}&q=${encodeURIComponent(search)}`,
-      ),
+    queryKey: ['public-cases', category, urgency, search, page],
+    queryFn: () => apiRequest<PublicCase[], { page: number; limit: number; total: number; totalPages: number }>(
+      `/cases?category=${encodeURIComponent(category)}&urgency=${encodeURIComponent(urgency)}&q=${encodeURIComponent(search)}&page=${page}&limit=12`,
+    ),
   });
 
   const cases = data?.data || [];
   const categories = taxData?.data?.caseCategories || [];
+  const totalPages = Math.max(1, data?.meta?.totalPages || 1);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -65,7 +67,7 @@ export function PeopleInNeedPage() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             placeholder="Search by reference (e.g. HB-CASE-2026-101) or keyword..."
             aria-label="Search verified cases"
             className="hb-themed-input w-full rounded-xl border py-3 pl-10 pr-4 text-sm"
@@ -74,7 +76,7 @@ export function PeopleInNeedPage() {
         <div className="md:col-span-3">
           <select
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => { setCategory(e.target.value); setPage(1); }}
             aria-label="Filter by category"
             className="hb-themed-select w-full rounded-xl border px-3 py-3 text-sm"
           >
@@ -87,7 +89,7 @@ export function PeopleInNeedPage() {
         <div className="md:col-span-3">
           <select
             value={urgency}
-            onChange={(e) => setUrgency(e.target.value)}
+            onChange={(e) => { setUrgency(e.target.value); setPage(1); }}
             aria-label="Filter by urgency"
             className="w-full py-2.5 px-3 rounded-lg bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-700 text-sm"
           >
@@ -154,6 +156,21 @@ export function PeopleInNeedPage() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+      {!isLoading && cases.length > 0 && (
+        <div className="mt-8 flex items-center justify-between gap-4">
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            {data?.meta?.total || 0} cases · Page {page} of {totalPages}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)} aria-label="Previous cases page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)} aria-label="Next cases page" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 disabled:opacity-40 dark:border-slate-700">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -242,7 +259,7 @@ export function CaseDetailsPage() {
               </h2>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 max-w-md leading-relaxed">
                 Scan this QR code to verify case <span className="font-mono-tabular font-semibold">{c.referenceCode}</span>{' '}
-                directly on HumanityBridge without exposing any confidential beneficiary identity or private contact records.
+                directly on HumanityBridge SS without exposing any confidential beneficiary identity or private contact records.
               </p>
             </div>
           </div>
@@ -309,6 +326,7 @@ export function CaseDetailsPage() {
           </Link>
         </div>
       </div>
+      <PublicCommunityComments resourceType="CASE" resourceIdentifier={c.referenceCode} />
     </div>
   );
 }

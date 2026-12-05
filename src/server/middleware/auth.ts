@@ -20,14 +20,7 @@ export interface AuthenticatedRequest extends Request {
   sessionId?: number;
 }
 
-export function setAuthCookies(res: Response, rawSessionToken: string, maxAgeMs: number) {
-  res.cookie(SESSION_COOKIE_NAME, rawSessionToken, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: env.cookieSecure,
-    path: '/',
-    maxAge: maxAgeMs,
-  });
+function setCsrfCookie(res: Response, maxAgeMs: number): string {
   const csrfRaw = generateRandomToken(16);
   const csrfSigned = `${csrfRaw}.${signHmac(csrfRaw, env.csrfSecret)}`;
   res.cookie(CSRF_COOKIE_NAME, csrfSigned, {
@@ -37,6 +30,18 @@ export function setAuthCookies(res: Response, rawSessionToken: string, maxAgeMs:
     path: '/',
     maxAge: maxAgeMs,
   });
+  return csrfSigned;
+}
+
+export function setAuthCookies(res: Response, rawSessionToken: string, maxAgeMs: number) {
+  res.cookie(SESSION_COOKIE_NAME, rawSessionToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.cookieSecure,
+    path: '/',
+    maxAge: maxAgeMs,
+  });
+  const csrfSigned = setCsrfCookie(res, maxAgeMs);
   return csrfSigned;
 }
 
@@ -136,7 +141,7 @@ export function requirePermission(permissionKey: string) {
   };
 }
 
-export function verifyCsrfForMutations(req: AuthenticatedRequest, _res: Response, next: NextFunction) {
+export function verifyCsrfForMutations(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();
   // Exempt public webhook callbacks & pre-session auth endpoints
@@ -158,7 +163,8 @@ export function verifyCsrfForMutations(req: AuthenticatedRequest, _res: Response
   // application origin when the browser supplies Origin or Referer.
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
   const referer = typeof req.headers.referer === 'string' ? req.headers.referer : undefined;
-  if (!matchesConfiguredOrigin(origin, referer, env.appUrl)) {
+  const requestOrigin = `${req.protocol}://${req.get('host') || ''}`;
+  if (!matchesConfiguredOrigin(origin, referer, env.appUrl, requestOrigin)) {
     return next(new AppError(403, 'Cross-origin request rejected'));
   }
 
@@ -170,6 +176,7 @@ export function verifyCsrfForMutations(req: AuthenticatedRequest, _res: Response
 
   const [raw, sig] = cookieToken.split('.');
   if (!raw || !sig || !verifyHmac(raw, sig, env.csrfSecret)) {
+    setCsrfCookie(res, env.sessionTtlHours * 60 * 60 * 1000);
     return next(new AppError(403, 'Invalid CSRF signature'));
   }
   return next();

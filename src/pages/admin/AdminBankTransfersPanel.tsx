@@ -64,7 +64,7 @@ export function AdminBankTransfersPanel() {
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white">Bank transfers & organisational receipts</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white">Banking & Transaction Evidence</h1>
         <p className="mt-1 max-w-3xl text-[10px] leading-4 text-slate-600 dark:text-slate-400">Compare bank evidence with the statement before issuing a receipt. Payments are not processed here.</p>
       </header>
       {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">{message}</p>}

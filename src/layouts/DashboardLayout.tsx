@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { m } from 'motion/react';
+import { m, useReducedMotion } from 'motion/react';
 import {
   Bell,
   ChevronDown,
@@ -19,7 +19,6 @@ import { useTheme } from '../contexts/ThemeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { OverflowPopover } from '../components/OverflowPopover';
 import { WorkspaceCommandMenu } from '../components/WorkspaceCommandMenu';
-import { HumanitarianParticles } from '../components/HumanitarianParticles';
 import { motionTokens, PageTransition } from '../components/motion/MotionPrimitives';
 
 export interface DashboardNavItem {
@@ -28,6 +27,13 @@ export interface DashboardNavItem {
   icon: React.ReactNode;
   group?: string;
   permission?: string;
+  permissions?: string[];
+}
+
+export function canAccessDashboardItem(item: DashboardNavItem, permissions: string[]): boolean {
+  if (!item.permission && !item.permissions?.length) return true;
+  return Boolean(item.permission && permissions.includes(item.permission)) ||
+    Boolean(item.permissions?.some((permission) => permissions.includes(permission)));
 }
 
 interface DashboardLayoutProps {
@@ -36,6 +42,8 @@ interface DashboardLayoutProps {
   navItems: DashboardNavItem[];
   activeTab: string;
   onSelectTab: (id: string) => void;
+  onNotificationsClick?: () => void;
+  notificationsActive?: boolean;
   notificationCount?: number;
   footerStatus?: React.ReactNode;
   variant?: 'admin' | 'default';
@@ -58,6 +66,8 @@ export function DashboardLayout({
   navItems,
   activeTab,
   onSelectTab,
+  onNotificationsClick,
+  notificationsActive = false,
   notificationCount = 0,
   footerStatus,
   variant = 'default',
@@ -65,12 +75,14 @@ export function DashboardLayout({
 }: DashboardLayoutProps) {
   const { user, permissions, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const reduceMotion = useReducedMotion();
   const navigate = useNavigate();
   const [mobileNavigationOpen, setMobileNavigationOpen] = React.useState(false);
   const mobileCloseButtonRef = React.useRef<HTMLButtonElement>(null);
   const mobileNavTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const mobileSidebarRef = React.useRef<HTMLElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(getInitialSidebarState);
-  const visibleNavItems = navItems.filter((item) => !item.permission || permissions.includes(item.permission));
+  const visibleNavItems = navItems.filter((item) => canAccessDashboardItem(item, permissions));
   const overviewItems = visibleNavItems.filter((item) => item.group === 'Overview');
   const groupedItems = new Map<string, DashboardNavItem[]>();
 
@@ -81,6 +93,7 @@ export function DashboardLayout({
   }
 
   const notificationsItem = visibleNavItems.find((item) => item.id === 'notifications');
+  const canOpenNotifications = Boolean(notificationsItem || onNotificationsClick);
   const initials = (user?.displayName || user?.email || 'U').slice(0, 1).toUpperCase();
   const adminVariant = variant === 'admin';
   const isSidebarCollapsed = adminVariant && sidebarCollapsed;
@@ -100,7 +113,33 @@ export function DashboardLayout({
     document.body.style.overflow = 'hidden';
     mobileCloseButtonRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileNavigationOpen(false);
+      if (event.key === 'Escape') {
+        setMobileNavigationOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = Array.from(
+        mobileSidebarRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) || [],
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        mobileCloseButtonRef.current?.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const focusInsideSidebar = mobileSidebarRef.current?.contains(document.activeElement);
+      if (event.shiftKey && (!focusInsideSidebar || document.activeElement === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (!focusInsideSidebar || document.activeElement === last)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -120,23 +159,21 @@ export function DashboardLayout({
     setMobileNavigationOpen(false);
   };
 
-  const renderNavigationItem = (item: DashboardNavItem, inPopover = false) => {
+  const renderNavigationItem = (item: DashboardNavItem) => {
     const active = activeTab === item.id;
     return (
       <button
         key={item.id}
         type="button"
-        data-overflow-item={inPopover ? true : undefined}
-        data-overflow-close={inPopover ? true : undefined}
-        aria-label={isSidebarCollapsed && !inPopover && !mobileNavigationOpen ? item.label : undefined}
+        aria-label={isSidebarCollapsed && !mobileNavigationOpen ? item.label : undefined}
         aria-current={active ? 'page' : undefined}
-        title={isSidebarCollapsed && !inPopover && !mobileNavigationOpen ? item.label : undefined}
+        title={isSidebarCollapsed && !mobileNavigationOpen ? item.label : undefined}
         onClick={() => selectTab(item.id)}
-        className={`hb-sidebar-nav-item ${active ? 'is-active' : ''} ${isSidebarCollapsed && !inPopover && !mobileNavigationOpen ? 'is-collapsed' : ''} ${inPopover ? 'is-popover-item' : ''}`}
+        className={`hb-sidebar-nav-item ${active ? 'is-active' : ''} ${isSidebarCollapsed && !mobileNavigationOpen ? 'is-collapsed' : ''}`}
       >
         <span className="hb-sidebar-nav-icon" aria-hidden="true">{item.icon}</span>
         <span className="hb-sidebar-nav-label">{item.label}</span>
-        {item.id === 'notifications' && notificationCount > 0 && (
+        {item.id === (adminVariant ? 'people-centre' : 'notifications') && notificationCount > 0 && (
           <span className="hb-sidebar-nav-count">{notificationCount > 99 ? '99+' : notificationCount}</span>
         )}
         {active && (
@@ -144,7 +181,7 @@ export function DashboardLayout({
             className="hb-sidebar-active-marker"
             initial={{ opacity: 0, scale: 0.65 }}
             animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: motionTokens.duration.quick, ease: motionTokens.ease }}
+            transition={{ duration: reduceMotion ? 0 : motionTokens.duration.quick, ease: motionTokens.ease }}
             aria-hidden="true"
           />
         )}
@@ -152,28 +189,34 @@ export function DashboardLayout({
     );
   };
 
-  const renderSidebarNavigation = (inPopover = false) => (
+  const renderSidebarNavigation = () => (
     <nav aria-label={`${title} navigation`} className="hb-sidebar-navigation">
-      {overviewItems.length > 0 && (
-        <section className="hb-sidebar-section" aria-label="Executive">
-          {(!isSidebarCollapsed || mobileNavigationOpen) && <p className="hb-sidebar-section-label">Executive</p>}
-          {overviewItems.map((item) => renderNavigationItem(item, inPopover))}
-        </section>
+      {adminVariant && (
+        <div className="hb-sidebar-primary-navigation">
+          {visibleNavItems.map(renderNavigationItem)}
+        </div>
       )}
-      {Array.from(groupedItems.entries()).map(([group, items]) => (
-        <section className="hb-sidebar-section" key={group} aria-label={group}>
-          {(!isSidebarCollapsed || mobileNavigationOpen) && <p className="hb-sidebar-section-label">{group}</p>}
-          {items.map((item) => renderNavigationItem(item, inPopover))}
-        </section>
-      ))}
+      {!adminVariant && (
+        <>
+          {overviewItems.length > 0 && (
+            <section className="hb-sidebar-section" aria-label="Executive">
+              {overviewItems.map(renderNavigationItem)}
+            </section>
+          )}
+          {Array.from(groupedItems.entries()).map(([group, items]) => (
+            <section className="hb-sidebar-section" key={group} aria-label={group}>
+              <p className="hb-sidebar-section-label">{group}</p>
+              {items.map(renderNavigationItem)}
+            </section>
+          ))}
+        </>
+      )}
     </nav>
   );
 
   return (
     <div className={`hb-dashboard-shell hb-admin-console relative isolate min-h-screen overflow-x-clip text-[var(--hb-text)] ${adminVariant ? 'is-admin-console' : ''} ${isSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
       <a className="hb-skip-link" href="#workspace-main">Skip to workspace content</a>
-      <HumanitarianParticles />
-
       {mobileNavigationOpen && (
         <button
           type="button"
@@ -183,15 +226,15 @@ export function DashboardLayout({
         />
       )}
 
-      <aside className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`} role={mobileNavigationOpen ? 'dialog' : undefined} aria-modal={mobileNavigationOpen ? true : undefined}>
+      <aside ref={mobileSidebarRef} className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`} role={mobileNavigationOpen ? 'dialog' : undefined} aria-modal={mobileNavigationOpen ? true : undefined}>
         <div className="hb-sidebar-brand">
-          <Link to="/" aria-label="HumanityBridge home" className="hb-sidebar-logo">
-            <BrandLogo className="h-10 w-[132px]" />
+          <Link to="/" aria-label="HumanityBridge SS home" className="hb-sidebar-logo">
+            <BrandLogo className="h-[55px] w-[165px]" />
           </Link>
-          <div className="hb-sidebar-identity">
+          {!adminVariant && <div className="hb-sidebar-identity">
             <p>{title}</p>
             <span>{roleLabel}</span>
-          </div>
+          </div>}
           <button
             type="button"
             className="hb-mobile-sidebar-close"
@@ -209,22 +252,6 @@ export function DashboardLayout({
 
         <div className="hb-sidebar-footer">
           {footerStatus}
-          <div className="hb-sidebar-admin-card">
-            <span className="hb-sidebar-admin-avatar">{initials}</span>
-            <span className="hb-sidebar-admin-copy">
-              <strong>{user?.displayName || 'Administrator'}</strong>
-              <small>Secure workspace</small>
-            </span>
-            {user?.mfaEnabled
-              ? <ShieldCheck className="h-4 w-4 shrink-0" aria-label="MFA enabled" />
-              : <ShieldAlert className="h-4 w-4 shrink-0" aria-label="MFA not enabled" />}
-          </div>
-          <div className="hb-sidebar-footer-actions">
-            <button type="button" onClick={() => void handleLogout()} aria-label="Sign out" title="Sign out">
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              {!isSidebarCollapsed && <span>Sign out</span>}
-            </button>
-          </div>
           {adminVariant && (
             <button
               type="button"
@@ -236,6 +263,12 @@ export function DashboardLayout({
               {!isSidebarCollapsed && <span>Collapse menu</span>}
             </button>
           )}
+          <div className="hb-sidebar-footer-actions">
+            <button type="button" onClick={() => void handleLogout()} aria-label="Sign out" title="Sign out">
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              {!isSidebarCollapsed && <span>Sign out</span>}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -254,7 +287,7 @@ export function DashboardLayout({
             </button>
 
             <div className="hb-topbar-breadcrumb">
-              <span>{roleLabel}</span>
+              <span>{title}</span>
               <ChevronDown className="h-3 w-3 -rotate-90" aria-hidden="true" />
               <strong>{visibleNavItems.find((item) => item.id === activeTab)?.label || title}</strong>
             </div>
@@ -262,12 +295,15 @@ export function DashboardLayout({
             <WorkspaceCommandMenu items={visibleNavItems} onSelect={selectTab} />
 
             <div className="hb-topbar-actions">
-              {notificationsItem && (
+              {canOpenNotifications && (
                 <button
                   type="button"
-                  onClick={() => selectTab(notificationsItem.id)}
-                  aria-label={notificationCount > 0 ? `${notificationCount} unread notifications` : 'Notifications'}
-                  aria-current={activeTab === notificationsItem.id ? 'page' : undefined}
+                  onClick={() => {
+                    if (onNotificationsClick) onNotificationsClick();
+                    else if (notificationsItem) selectTab(notificationsItem.id);
+                  }}
+                  aria-label={notificationCount > 0 ? `${notificationCount} unread notifications and alerts` : 'Notifications & Alerts'}
+                  aria-current={notificationsActive || (notificationsItem && activeTab === notificationsItem.id) ? 'page' : undefined}
                   className="hb-topbar-icon-button"
                 >
                   <Bell className="h-[17px] w-[17px]" aria-hidden="true" />
@@ -288,32 +324,30 @@ export function DashboardLayout({
                   label="Account menu"
                   trigger={(
                     <>
-                      <span className="hb-account-avatar">{initials}</span>
-                      <span className="hidden min-w-0 text-left xl:block">
-                        <span className="block max-w-[145px] truncate text-xs font-semibold text-[var(--hb-text-strong)]">{user?.displayName || 'Account'}</span>
-                        <span className="block text-[10px] text-[var(--hb-muted)]">{roleLabel}</span>
-                      </span>
-                      <ChevronDown className="hidden h-3.5 w-3.5 text-[var(--hb-muted)] xl:block" aria-hidden="true" />
+                      <span className="hb-account-avatar" aria-hidden="true">{initials}</span>
+                      <ChevronDown className="h-3.5 w-3.5 text-[var(--hb-muted)]" aria-hidden="true" />
                     </>
                   )}
                   triggerClassName="hb-account-trigger"
                 >
                   <div className="space-y-3">
                     <div className="px-3 py-2">
-                      <p className="truncate text-sm font-semibold text-[var(--hb-text-strong)]">{user?.displayName || 'Account'}</p>
-                      <p className="truncate text-xs text-[var(--hb-muted)]">{user?.email}</p>
+                      <p className="mb-2 text-[10px] font-bold uppercase tracking-[.14em] text-[var(--hb-muted)]">Administrator Account</p>
+                      <p className="truncate text-sm font-semibold text-[var(--hb-text-strong)]">{user?.displayName || user?.email || 'Account holder'}</p>
+                      {user?.displayName && <p className="truncate text-xs text-[var(--hb-muted)]">{user.email}</p>}
+                      <p className="mt-2 text-xs font-semibold text-[var(--hb-text-strong)]">{roleLabel}</p>
+                      <p className="mt-2 text-[11px] text-[var(--hb-muted)]">Workspace status: Secure Workspace</p>
                       <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--hb-muted)]">
                         {user?.mfaEnabled
                           ? <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                           : <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />}
-                        {user?.mfaEnabled ? 'MFA enabled' : 'MFA not enabled'}
+                        Multi-factor Authentication: {user?.mfaEnabled ? 'Enabled' : 'Not Enabled'}
                       </p>
-                    </div>
-                    <div className="border-t border-[var(--hb-border)] pt-2">
-                      <button type="button" data-overflow-item data-overflow-close onClick={() => void handleLogout()} className="hb-sidebar-nav-item is-popover-item">
-                        <LogOut className="h-4 w-4" aria-hidden="true" />
-                        <span>Sign out</span>
-                      </button>
+                      {!user?.mfaEnabled && (
+                        <p className="mt-2 rounded-md border border-amber-300/50 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-200">
+                          Security advisory: enable multi-factor authentication to strengthen this account.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </OverflowPopover>

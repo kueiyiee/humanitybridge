@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { eq } from 'drizzle-orm';
+import type { PublicSiteContent } from '../packages/shared/siteContent';
+
+class CookieJar {
+  private readonly cookies = new Map<string, string>();
+
+  capture(response: Response) {
+    for (const raw of response.headers.getSetCookie()) {
+      const [pair] = raw.split(';');
+      const separator = pair.indexOf('=');
+      if (separator > 0) this.cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
+    }
+  }
+
+  header() {
+    return [...this.cookies.entries()].map(([key, value]) => `${key}=${value}`).join('; ');
+  }
+
+  csrf() {
+    return decodeURIComponent(this.cookies.get('hb_csrf') || '');
+  }
+}
+
+async function runSiteContentIntegration() {
+  const testDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'humanitybridge-site-content-'));
+  process.env.NODE_ENV = 'test';
+  process.env.DATABASE_URL = '';
+  process.env.USE_MYSQL = 'false';
+  process.env.SQLITE_DB_PATH = path.join(testDirectory, 'integration.db');
+  process.env.PUBLIC_MEDIA_DIR = path.join(testDirectory, 'public');
+  process.env.PRIVATE_STORAGE_DIR = path.join(testDirectory, 'private');
+  process.env.SESSION_SECRET = 'site-content-test-session-secret-000000000000';
+  process.env.CSRF_SECRET = 'site-content-test-csrf-secret-000000000000';
+  process.env.SIGNED_URL_SECRET = 'site-content-test-signed-url-secret-000000000000';
+  process.env.MFA_ENCRYPTION_KEY = '1'.repeat(64);
+  process.env.ADMIN_BOOTSTRAP_EMAIL = 'admin@humanitybridge.org';
+  process.env.ADMIN_BOOTSTRAP_PASSWORD = 'BridgeAdmin#2026';
+  process.env.SEED_COORDINATOR_PASSWORD = 'Coordinator#2026';
+
+  const [{ createApiApp }, { seedIfEmpty }, { closeDb, db, schema }] = await Promise.all([
+    import('../src/server/app'),
+    import('../database/seeds/seed'),
+    import('../src/db/index'),
+  ]);
+  const server = createApiApp().listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    await seedIfEmpty();
+
+    const login = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: process.env.ADMIN_BOOTSTRAP_EMAIL,
+        password: process.env.ADMIN_BOOTSTRAP_PASSWORD,
+      }),
+    });
+    assert.equal(login.status, 200);
+    const adminCookies = new CookieJar();
+    adminCookies.capture(login);
+    const adminHeaders = {
+      Cookie: adminCookies.header(),
+      'X-CSRF-Token': adminCookies.csrf(),
+    };
+
+    const unauthorisedSave = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unauthorisedSave.status, 401);
+
+    const initialResponse = await fetch(`${baseUrl}/api/v1/public/overview`);
+    assert.equal(initialResponse.status, 200);
+    const initial = await initialResponse.json() as {
+      data: { siteContent: { hero: { headline: string; imageUrl: string | null } } | null };
+    };
+    assert.equal(initial.data.siteContent?.hero.headline, 'Every Story Matters. Every Life Deserves Dignity.');
+    assert.equal(initial.data.siteContent?.hero.imageUrl, null);
+
+    const contentResponse = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
+      headers: { Cookie: adminCookies.header() },
+    });
+    assert.equal(contentResponse.status, 200);
+    const contentResult = await contentResponse.json() as {
+      data: { content: PublicSiteContent };
+    };
+
+    const auditResponse = await fetch(`${baseUrl}/api/v1/admin/audit-logs`, {
+      headers: { Cookie: adminCookies.header() },
+    });
+    assert.equal(auditResponse.status, 200, 'Platform Administrators can read the audit trail');
+
+    const uploadImage = async (name: string) => {
+      const form = new FormData();
+      form.append('file', new Blob([
+        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x04]),
+      ], { type: 'image/png' }), name);
+      form.append('scope', 'PUBLIC_SITE');
+      form.append('altText', 'Community members planning a local response together');
+      const response = await fetch(`${baseUrl}/api/v1/media/upload`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: form,
+      });
+      assert.equal(response.status, 201);
+      return await response.json() as { data: { id: number; publicUrl: string } };
+    };
+
+    const firstImage = await uploadImage('homepage-first.png');
+    const firstContent = {
+      ...contentResult.data.content,
+      hero: {
+        ...contentResult.data.content.hero,
+        headline: 'A database-managed homepage headline',
+        imageMediaId: firstImage.data.id,
+        imageAltText: 'Community members planning a local response together',
+      },
+    };
+    const saveFirst = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
+      method: 'PUT',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(firstContent),
+    });
+    assert.equal(saveFirst.status, 200);
+
+    const publicAfterSave = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const updated = await publicAfterSave.json() as {
+      data: { siteContent: { hero: { headline: string; imageUrl: string | null } } };
+    };
+    assert.equal(updated.data.siteContent.hero.headline, 'A database-managed homepage headline');
+    assert.equal(updated.data.siteContent.hero.imageUrl, firstImage.data.publicUrl);
+    assert.equal((await fetch(new URL(firstImage.data.publicUrl, baseUrl))).status, 200);
+
+    const [adminUser] = await db.select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.email, process.env.ADMIN_BOOTSTRAP_EMAIL!.toLowerCase()))
+      .limit(1);
+    assert.ok(adminUser);
+    await db.insert(schema.cmsContent).values({
+      type: 'ANNOUNCEMENT',
+      slug: 'site-content-media-reference-test',
+      title: 'Media reference integration test',
+      summary: 'Checks the managed-media reference guard.',
+      bodyJson: JSON.stringify({ image: firstImage.data.publicUrl }),
+      authorId: adminUser.id,
+      status: 'DRAFT',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const mediaLibraryResponse = await fetch(`${baseUrl}/api/v1/media/library`, {
+      headers: { Cookie: adminCookies.header() },
+    });
+    const mediaLibrary = await mediaLibraryResponse.json() as {
+      data: Array<{ id: number; usageCount: number; content: Array<{ title: string }> }>;
+    };
+    const firstImageEntry = mediaLibrary.data.find((image) => image.id === firstImage.data.id);
+    assert.equal(firstImageEntry?.usageCount, 2, 'CMS and homepage references are both reported');
+    assert.equal(firstImageEntry?.content[0]?.title, 'Media reference integration test');
+
+    const protectedDelete = await fetch(`${baseUrl}/api/v1/media/library/${firstImage.data.id}`, {
+      method: 'DELETE',
+      headers: adminHeaders,
+    });
+    assert.equal(protectedDelete.status, 409, 'Referenced homepage media must not be deleted');
+
+    const secondImage = await uploadImage('homepage-second.png');
+    const secondContent = {
+      ...firstContent,
+      hero: { ...firstContent.hero, imageMediaId: secondImage.data.id },
+    };
+    const saveReplacement = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
+      method: 'PUT',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(secondContent),
+    });
+    assert.equal(saveReplacement.status, 200);
+    assert.equal((await fetch(new URL(firstImage.data.publicUrl, baseUrl))).status, 404,
+      'Replaced media must stop being publicly served immediately');
+
+    await db.update(schema.cmsContent)
+      .set({ bodyJson: '{}' })
+      .where(eq(schema.cmsContent.slug, 'site-content-media-reference-test'));
+
+    const refreshedLibraryResponse = await fetch(`${baseUrl}/api/v1/media/library`, {
+      headers: { Cookie: adminCookies.header() },
+    });
+    const refreshedLibrary = await refreshedLibraryResponse.json() as {
+      data: Array<{ id: number; usageCount: number }>;
+    };
+    assert.equal(refreshedLibrary.data.find((image) => image.id === firstImage.data.id)?.usageCount, 0);
+
+    const removeOldImage = await fetch(`${baseUrl}/api/v1/media/library/${firstImage.data.id}`, {
+      method: 'DELETE',
+      headers: adminHeaders,
+    });
+    assert.equal(removeOldImage.status, 200, 'Unreferenced homepage media may be deleted safely');
+    assert.equal((await fetch(new URL(secondImage.data.publicUrl, baseUrl))).status, 200);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+    await closeDb();
+    await fs.rm(testDirectory, { recursive: true, force: true });
+  }
+}
+
+test('administrator edits public homepage content and manages referenced media', runSiteContentIntegration);

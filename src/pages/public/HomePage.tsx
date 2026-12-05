@@ -5,20 +5,23 @@ import {
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
-  BookOpen,
+  BookOpenCheck,
   CalendarDays,
-  Gift,
+  CircleDollarSign,
   HandHeart,
-  HeartHandshake,
   MapPin,
   ShieldCheck,
   UsersRound,
 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
-import { useLocale } from '../../contexts/LocaleContext';
+import {
+  getPublicImpactSummary,
+  getPublicOverview,
+  publicOverviewQueryKey,
+} from '../../services/publicContent';
 import { ResilientImage } from '../../components/ResilientImage';
-import { AnimatedNumber, MotionReveal } from '../../components/motion/MotionPrimitives';
-import heroWater from '../../assets/images/hero_community_water_1794840710503.jpg';
+import { MotionReveal } from '../../components/motion/MotionPrimitives';
+import type { CampaignCurrency } from '../../../packages/shared/types';
 
 interface PublicCase {
   id: number;
@@ -34,106 +37,62 @@ interface PublicCase {
   country: string;
 }
 
-interface OverviewResponse {
-  statistics: {
-    peopleSupported: number;
-    verifiedCases: number;
-    activeCampaigns: number;
-    completedProjects: number;
-  };
-  featuredStories: Array<{
-    id: number;
-    slug: string;
-    title: string;
-    regionName: string;
-    excerpt: string;
-    coverImageUrl: string | null;
-    publishedAt: string | null;
-    categoryName: string;
-  }>;
-  featuredCampaigns: Array<{
-    id: number;
-    slug: string;
-    title: string;
-    summary: string;
-    targetAmount: number;
-    raisedAmount: number;
-    currency: string;
-    coverImageUrl: string | null;
-    status: string;
-  }>;
-}
-
 interface PublicAnnouncement {
   id: number;
   slug: string;
   title: string;
   summary: string;
   publishedAt: string | null;
+  href: string;
 }
 
-const steps = [
-  {
-    number: '01',
-    title: 'Identify',
-    description: 'Explore needs identified with local communities.',
-    icon: BookOpen,
-  },
-  {
-    number: '02',
-    title: 'Assess',
-    description: 'Authorised reviewers assess each case and its safeguarding requirements.',
-    icon: ShieldCheck,
-  },
-  {
-    number: '03',
-    title: 'Connect',
-    description: 'Direct support through the organisation’s approved channels.',
-    icon: HandHeart,
-  },
-  {
-    number: '04',
-    title: 'Report',
-    description: 'Coordinators document assistance and provide accountable updates.',
-    icon: UsersRound,
-  },
-];
+type PublicAnnouncementRecord = Omit<PublicAnnouncement, 'href'>;
 
-const principles = [
-  {
-    title: 'Consent-led stories',
-    description: 'People choose how their experiences and images are shared.',
-  },
-  {
-    title: 'Human review',
-    description: 'Authorised reviewers assess cases before public listing.',
-  },
-  {
-    title: 'Financial records',
-    description: 'Published contribution totals rely on confirmed records.',
-  },
-  {
-    title: 'Community safeguarding',
-    description: 'Private details are protected, with added care for children.',
-  },
-];
+function formatNumber(value: number): string {
+  return new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 }).format(value);
+}
+
+function formatUsd(value: number): string {
+  return new Intl.NumberFormat('en-GB', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function formatCampaignAmount(value: number, currency: CampaignCurrency): string {
+  return new Intl.NumberFormat('en-GB', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function getFundingProgress(raisedAmount: number, targetAmount: number): number {
+  if (targetAmount <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((raisedAmount / targetAmount) * 100)));
+}
+
+const TRUST_PRINCIPLE_ICONS = [BookOpenCheck, BadgeCheck, CircleDollarSign, ShieldCheck];
 
 function SectionHeading({
   eyebrow,
   title,
   description,
   action,
+  headingId,
 }: {
   eyebrow: string;
   title: string;
   description?: string;
   action?: { label: string; to: string };
+  headingId?: string;
 }) {
   return (
     <div className="mb-9 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="max-w-2xl">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#52745d]">{eyebrow}</p>
-        <h2 className="mt-3 font-editorial text-3xl font-semibold leading-tight tracking-tight text-[#183b2b] sm:text-4xl">
+        <h2 id={headingId} className="mt-3 font-editorial text-3xl font-semibold leading-tight tracking-tight text-[#183b2b] sm:text-4xl">
           {title}
         </h2>
         {description && <p className="mt-3 max-w-xl text-base leading-7 text-[#59675d]">{description}</p>}
@@ -168,173 +127,342 @@ function SectionError({ children }: { children: React.ReactNode }) {
 }
 
 export function HomePage() {
-  const { t } = useLocale();
-  const { data: overviewResult, isLoading: overviewLoading, isError: overviewError } = useQuery({
-    queryKey: ['public-overview'],
-    queryFn: () => apiRequest<OverviewResponse>('/public/overview'),
+  const {
+    data: overviewResult,
+    isLoading: overviewLoading,
+    isError: overviewError,
+    refetch: refetchOverview,
+  } = useQuery({
+    queryKey: publicOverviewQueryKey,
+    queryFn: getPublicOverview,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
   });
-  const { data: caseResult, isLoading: casesLoading, isError: casesError } = useQuery({
+  const {
+    data: impactResult,
+    isLoading: impactLoading,
+    isError: impactError,
+  } = useQuery({
+    queryKey: ['public-impact', 'all'],
+    queryFn: getPublicImpactSummary,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const {
+    data: caseResult,
+    isLoading: casesLoading,
+    isError: casesError,
+    refetch: refetchCases,
+  } = useQuery({
     queryKey: ['homepage-public-cases'],
     queryFn: () => apiRequest<PublicCase[]>('/cases'),
   });
-  const { data: announcementResult } = useQuery({
+  const {
+    data: announcementResult,
+    isLoading: announcementsLoading,
+    isError: announcementsError,
+    refetch: refetchAnnouncements,
+  } = useQuery({
     queryKey: ['homepage-public-announcements'],
-    queryFn: () => apiRequest<PublicAnnouncement[]>('/cms-content/ANNOUNCEMENT?limit=3'),
+    queryFn: async () => {
+      const [news, legacyAnnouncements] = await Promise.all([
+        apiRequest<PublicAnnouncementRecord[]>('/cms-content/NEWS_ANNOUNCEMENT?limit=3'),
+        apiRequest<PublicAnnouncementRecord[]>('/cms-content/ANNOUNCEMENT?limit=3'),
+      ]);
+      return [
+        ...news.data.map((item) => ({ ...item, href: `/news/${item.slug}` })),
+        ...legacyAnnouncements.data.map((item) => ({ ...item, href: `/announcements/${item.slug}` })),
+      ]
+        .sort((left, right) => new Date(right.publishedAt || 0).getTime() - new Date(left.publishedAt || 0).getTime())
+        .slice(0, 3);
+    },
     staleTime: 60_000,
   });
 
   const overview = overviewResult?.data;
-  const stats = overview?.statistics;
+  const siteContent = overview?.siteContent;
+  const heroProofPoints = Array.isArray(siteContent?.hero?.proofPoints) ? siteContent.hero.proofPoints : [];
+  const heroHeadlineLines = siteContent?.hero.headline.match(/^(.+?[.!?])\s+(.+)$/);
+  const impact = impactResult?.data;
   const stories = overview?.featuredStories || [];
   const campaigns = overview?.featuredCampaigns || [];
   const cases = caseResult?.data || [];
-  const announcements = announcementResult?.data || [];
-  const visibleMetrics = [
-    { label: 'Verified cases', value: stats?.verifiedCases ?? 0 },
-    { label: 'Active campaigns', value: stats?.activeCampaigns ?? 0 },
-    { label: 'Completed cases and programmes', value: stats?.completedProjects ?? 0 },
-  ].filter((metric) => metric.value > 0);
+  const announcements = announcementResult || [];
 
   return (
-    <div className="hb-home bg-[#f8f7f1] text-[#26382d]">
-      <div className="mx-auto w-full max-w-7xl px-5 pt-5 sm:px-8 lg:px-10" aria-label="HumanityBridge South Sudan identity">
-        <img
-          src="/assets/humanitybridge-south-sudan-banner.svg"
-          alt="HumanityBridge South Sudan — Together for a Dignified and Hopeful Tomorrow"
-          className="mx-auto block h-auto max-h-[220px] w-full max-w-[980px] object-contain"
-          width="1920"
-          height="620"
-          fetchPriority="high"
-          decoding="async"
-        />
-      </div>
-      <section className="overflow-hidden bg-[#f1f0e7]">
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-12 sm:px-8 sm:py-16 lg:grid-cols-2 lg:gap-16 lg:px-10 lg:py-20">
-          <div className="max-w-xl">
-            <MotionReveal trigger="mount">
-              <p className="hb-home-kicker inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.15em]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#b38b45]" aria-hidden="true" />
-                HumanityBridge · Local stories, accountable support
-              </p>
-            </MotionReveal>
-            <MotionReveal trigger="mount" delay={0.06}>
-              <h1 className="hb-home-headline mt-7 font-editorial text-[2.65rem] font-semibold leading-[1.08] tracking-tight sm:text-6xl">
-                {t('heroHeadline')}
-              </h1>
-            </MotionReveal>
-            <MotionReveal trigger="mount" delay={0.12}>
-              <p className="hb-home-copy mt-6 max-w-lg text-base leading-7 sm:text-lg sm:leading-8">
-                {t('heroSub')}
-              </p>
-            </MotionReveal>
-            <MotionReveal trigger="mount" delay={0.18}>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <Link
-                  to="/stories"
-                  className="hb-home-primary-action inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                >
-                  {t('ctaStories')}
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
-                <Link
-                  to="/cases"
-                  className="hb-home-secondary-action inline-flex min-h-12 items-center justify-center rounded-xl border px-5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                >
-                  {t('ctaDifference')}
-                </Link>
-              </div>
-            </MotionReveal>
-            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#d9ded3] pt-5 text-xs font-medium text-[#57695b]">
-              <span className="inline-flex items-center gap-1.5">
-                <BadgeCheck className="h-4 w-4 text-[#52745d]" aria-hidden="true" />
-                Human review
-              </span>
-              <span>Consent-led storytelling</span>
-              <span>Accountable assistance</span>
-            </div>
-          </div>
-
-          <MotionReveal trigger="mount" delay={0.14} className="relative min-h-[330px] overflow-hidden rounded-[1.4rem] bg-[#d7dfd1] shadow-[0_24px_70px_-38px_rgba(27,54,36,0.55)] sm:min-h-[470px]">
-            <img
-              src={heroWater}
-              alt="Community members gathered around a solar-powered clean water point"
-              className="absolute inset-0 h-full w-full object-cover"
-              fetchPriority="high"
-            />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#142c20]/75 via-[#142c20]/25 to-transparent px-6 pb-6 pt-20 sm:px-8 sm:pb-8">
-              <p className="max-w-sm text-lg font-medium leading-snug text-white sm:text-xl">
-                Stronger futures begin with communities leading the way.
-              </p>
-            </div>
-            <div className="absolute right-4 top-4 inline-flex items-center gap-2 rounded-full bg-white/95 px-3 py-2 text-xs font-semibold text-[#31513a] shadow-sm sm:right-6 sm:top-6">
-              <HeartHandshake className="h-4 w-4 text-[#b18a48]" aria-hidden="true" />
-              With communities, not for them
-            </div>
-          </MotionReveal>
-        </div>
-      </section>
-
-      <section aria-label="Published programme figures" className="border-y border-[#e4e4d9] bg-white">
-        <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8 lg:px-10">
+    <div className="hb-home">
+      {(overviewLoading || overviewError || siteContent) && (
+      <section className="hb-home-hero overflow-hidden">
+        <div className="hb-home-hero-inner mx-auto flex max-w-7xl flex-col px-5 sm:px-8 lg:px-10">
           {overviewLoading ? (
-            <div className="grid gap-4 sm:grid-cols-3" aria-label="Loading published figures">
-              {[1, 2, 3].map((item) => (
-                <div key={item} className="h-16 animate-pulse rounded-lg bg-[#f2f2eb]" />
-              ))}
+            <div className="grid gap-4" aria-label="Loading homepage content" aria-busy="true">
+              <div className="h-6 w-56 animate-pulse rounded-full bg-slate-200" />
+              <div className="h-28 max-w-xl animate-pulse rounded-2xl bg-slate-200" />
+              <div className="h-16 max-w-lg animate-pulse rounded-xl bg-slate-200" />
             </div>
           ) : overviewError ? (
-            <p role="status" className="py-2 text-center text-sm text-[#68756b]">
-              Current programme figures are temporarily unavailable.
-            </p>
-          ) : visibleMetrics.length ? (
-            <div className="grid gap-6 sm:grid-cols-3 sm:divide-x sm:divide-[#e8e8df]">
-              {visibleMetrics.map((metric, index) => (
-                <div key={metric.label} className="text-center sm:px-5">
-                  <MotionReveal delay={index * 0.06}>
-                    <p className="font-editorial text-3xl font-semibold tabular-nums text-[#244b33]">
-                      <AnimatedNumber value={metric.value} />
-                    </p>
-                    <p className="mt-1 text-xs font-medium uppercase tracking-wide text-[#718076]">{metric.label}</p>
-                  </MotionReveal>
-                </div>
+            <SectionError>
+              <p>Homepage content is temporarily unavailable.</p>
+              <button type="button" onClick={() => void refetchOverview()} className="mt-3 underline underline-offset-4">Retry</button>
+            </SectionError>
+          ) : siteContent ? (
+            <>
+              <div className="max-w-6xl">
+                <MotionReveal trigger="mount">
+                  <p className="hb-home-kicker inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.15em]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#00c5e8]" aria-hidden="true" />
+                    {siteContent.hero.eyebrow}
+                  </p>
+                </MotionReveal>
+                <MotionReveal trigger="mount" delay={0.06}>
+                  <h1 className="hb-home-headline mt-6 font-editorial font-semibold">
+                    {heroHeadlineLines ? (
+                      heroHeadlineLines.slice(1).map((line) => (
+                        <span className="hb-home-headline-line" key={line}>{line}</span>
+                      ))
+                    ) : siteContent.hero.headline}
+                  </h1>
+                </MotionReveal>
+                <MotionReveal trigger="mount" delay={0.12}>
+                  <p className="hb-home-copy mt-6 max-w-2xl text-base leading-7 sm:text-lg sm:leading-8">
+                    {siteContent.hero.description}
+                  </p>
+                </MotionReveal>
+                <MotionReveal trigger="mount" delay={0.18}>
+                  <div className="hb-home-actions mt-8 flex flex-col gap-3 sm:flex-row">
+                    <Link
+                      to={siteContent.hero.primaryAction.path}
+                      className="hb-home-primary-action inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                      {siteContent.hero.primaryAction.label}
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      to={siteContent.hero.secondaryAction.path}
+                      className="hb-home-secondary-action inline-flex min-h-12 items-center justify-center rounded-full border px-5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                      {siteContent.hero.secondaryAction.label}
+                    </Link>
+                  </div>
+                </MotionReveal>
+                {heroProofPoints.length > 0 && (
+                  <div className="hb-home-proof-points mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium">
+                    {heroProofPoints.map((point, index) => (
+                      <span key={point} className="inline-flex items-center gap-1.5">
+                        {index === 0 && <BadgeCheck className="h-4 w-4 text-[#52745d]" aria-hidden="true" />}
+                        {index !== 0 && <span className="hb-home-proof-dot" aria-hidden="true" />}
+                        {point}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+            </>
+          ) : null}
+        </div>
+      </section>
+      )}
+
+      <section className="hb-impact-overview" aria-labelledby="homepage-impact-heading">
+        <div className="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-12 lg:px-10">
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="hb-home-eyebrow">{siteContent?.impactOverview.eyebrow || 'Public accountability'}</p>
+              <h2 id="homepage-impact-heading" className="hb-impact-heading mt-2 font-editorial text-2xl font-semibold sm:text-3xl">
+                {siteContent?.impactOverview.heading || 'Impact, reported with care'}
+              </h2>
+            </div>
+            {siteContent && (
+              <Link to={siteContent.impactOverview.action.path} className="hb-home-text-link inline-flex min-h-10 items-center gap-2 text-sm font-semibold">
+                {siteContent.impactOverview.action.label} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            )}
+          </div>
+          {impactLoading ? (
+            <div className="hb-impact-metrics" aria-label="Loading verified impact figures" aria-busy="true">
+              {[1, 2, 3, 4].map((item) => (
+                <div key={item} className="hb-impact-card h-28 animate-pulse" />
               ))}
             </div>
-          ) : (
-            <p className="py-2 text-center text-sm leading-6 text-[#68756b]">
-              Verified programme figures will appear here as work is reviewed and published.
+          ) : impactError || !impact ? (
+            <div className="hb-impact-unavailable" role="status">
+              <p>Verified impact figures are temporarily unavailable. No estimate is shown.</p>
+              <Link to="/impact" className="hb-home-text-link inline-flex min-h-10 items-center gap-2 font-semibold">
+                Visit the Impact Centre <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+          ) : impact.reportingStatus === 'EMPTY' ? (
+            <p className="hb-impact-unavailable" role="status">
+              Verified public records are not yet available for impact reporting.
             </p>
+          ) : (
+            <>
+              <dl className="hb-impact-metrics">
+                <div className="hb-impact-card">
+                  <dt><span className="hb-impact-icon"><UsersRound className="h-5 w-5" aria-hidden="true" /></span>People reported across verified cases</dt>
+                  <dd>{formatNumber(impact.reportedPeopleAcrossCases)}</dd>
+                  <p>Case totals are not deduplicated beneficiaries.</p>
+                </div>
+                <div className="hb-impact-card">
+                  <dt><span className="hb-impact-icon"><CircleDollarSign className="h-5 w-5" aria-hidden="true" /></span>Assistance distributed (USD)</dt>
+                  <dd>{formatUsd(impact.financialSummary.distributedAssistanceUsd)}</dd>
+                  <p>Recorded distributions linked to eligible public cases.</p>
+                </div>
+                <div className="hb-impact-card">
+                  <dt><span className="hb-impact-icon"><HandHeart className="h-5 w-5" aria-hidden="true" /></span>Active campaigns</dt>
+                  <dd>{formatNumber(impact.activeCampaigns)}</dd>
+                  <p>Campaigns currently listed as active.</p>
+                </div>
+                <div className="hb-impact-card">
+                  <dt><span className="hb-impact-icon"><MapPin className="h-5 w-5" aria-hidden="true" /></span>Countries with publishable data</dt>
+                  <dd>{formatNumber(impact.countriesCoveredCount)}</dd>
+                  <p>At least {formatNumber(impact.privacyThreshold)} eligible cases are required to protect privacy.</p>
+                </div>
+              </dl>
+              <p className="hb-impact-note">
+                Figures are drawn from verified public records. People are counted across cases, not as unique individuals.
+              </p>
+            </>
           )}
         </div>
       </section>
 
-      {announcements.length > 0 && (
+      <section className="hb-home-section hb-home-campaigns" aria-labelledby="featured-campaigns-heading">
+        <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
+          <SectionHeading
+            eyebrow={siteContent?.campaigns.eyebrow || 'Community support'}
+            title={siteContent?.campaigns.heading || 'Active campaigns'}
+            description={siteContent?.campaigns.description}
+            action={siteContent ? {
+              label: siteContent.campaigns.action.label,
+              to: siteContent.campaigns.action.path,
+            } : undefined}
+            headingId="featured-campaigns-heading"
+          />
+          {overviewLoading ? (
+            <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label="Loading campaigns" aria-busy="true">
+              {[1, 2, 3].map((item) => <div key={item} className="hb-home-skeleton h-[25rem]" />)}
+            </div>
+          ) : overviewError ? (
+            <SectionError>
+              <p>Campaigns are temporarily unavailable.</p>
+              <button type="button" onClick={() => void refetchOverview()} className="mt-3 underline underline-offset-4">Retry</button>
+            </SectionError>
+          ) : campaigns.length === 0 ? (
+            <EmptyState>
+              There are no active public campaigns at this time. Visit the Campaigns page for current updates.
+            </EmptyState>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {campaigns.map((campaign, index) => {
+                const progress = getFundingProgress(campaign.raisedAmount, campaign.targetAmount);
+                return (
+                  <MotionReveal key={campaign.id} delay={index * 0.06}>
+                    <article className="hb-campaign-card flex h-full flex-col overflow-hidden">
+                      <div className="hb-campaign-image relative aspect-[16/10] overflow-hidden">
+                        <ResilientImage
+                          src={campaign.coverImageUrl}
+                          alt={campaign.coverAltText || campaign.title}
+                          className="h-full w-full object-cover"
+                          fallbackTitle={campaign.title}
+                        />
+                        <span className="hb-campaign-status">Active campaign</span>
+                      </div>
+                      <div className="flex flex-1 flex-col p-5 sm:p-6">
+                        <p className="hb-campaign-category">{campaign.category}</p>
+                        <h3 className="mt-2 font-editorial text-xl font-semibold leading-snug">
+                          {campaign.title}
+                        </h3>
+                        <p className="mt-2 flex-1 text-sm leading-6">{campaign.summary}</p>
+                        <div className="mt-5">
+                          <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+                            <span className="font-semibold">Confirmed funding</span>
+                            <span className="font-semibold tabular-nums">{progress}%</span>
+                          </div>
+                          <div
+                            className="hb-campaign-progress"
+                            role="progressbar"
+                            aria-label={`${campaign.title} confirmed funding progress`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={progress}
+                            aria-valuetext={`${progress}% of the fundraising target confirmed`}
+                          >
+                            <span style={{ width: `${progress}%` }} />
+                          </div>
+                          <div className="mt-3 flex items-end justify-between gap-3">
+                            <div>
+                              <p className="hb-campaign-amount-label">Confirmed</p>
+                              <p className="hb-campaign-amount">{formatCampaignAmount(campaign.raisedAmount, campaign.currency)}</p>
+                            </div>
+                            <div className="text-right">
+                              <p className="hb-campaign-amount-label">Target</p>
+                              <p className="hb-campaign-target">{formatCampaignAmount(campaign.targetAmount, campaign.currency)}</p>
+                            </div>
+                          </div>
+                        </div>
+                        <Link to={`/campaigns/${campaign.slug}`} className="hb-campaign-link mt-5 inline-flex min-h-11 items-center gap-2 font-semibold">
+                          View campaign <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </article>
+                  </MotionReveal>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {(announcementsLoading || announcementsError || announcements.length > 0) && (
         <section className="mx-auto max-w-7xl px-5 py-12 sm:px-8 lg:px-10" aria-labelledby="latest-updates-heading">
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.15em] text-[#718076]">From HumanityBridge</p>
-              <h2 id="latest-updates-heading" className="mt-2 font-editorial text-2xl font-semibold text-[#244b33]">Latest updates</h2>
+              <p className="text-xs font-bold uppercase tracking-[0.15em] text-[#718076]">{siteContent?.updates.eyebrow || 'Updates'}</p>
+              <h2 id="latest-updates-heading" className="mt-2 font-editorial text-2xl font-semibold text-[#244b33]">{siteContent?.updates.heading || 'Latest updates'}</h2>
             </div>
-            <Link to="/announcements" className="inline-flex items-center gap-2 text-sm font-semibold text-[#244b33] hover:underline">All updates <ArrowRight className="h-4 w-4" /></Link>
+            {siteContent && (
+              <Link to={siteContent.updates.action.path} className="inline-flex items-center gap-2 text-sm font-semibold text-[#244b33] hover:underline">
+                {siteContent.updates.action.label} <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
           </div>
-          <div className="grid gap-4 md:grid-cols-3">
-            {announcements.slice(0, 3).map((announcement) => (
+          {announcementsLoading ? (
+            <div className="grid gap-4 md:grid-cols-3" aria-label="Loading latest updates" aria-busy="true">
+              {[1, 2, 3].map((item) => <div key={item} className="h-40 animate-pulse rounded-xl bg-slate-200" />)}
+            </div>
+          ) : announcementsError ? (
+            <SectionError>
+              <p>Latest updates are temporarily unavailable.</p>
+              <button type="button" onClick={() => void refetchAnnouncements()} className="mt-3 underline underline-offset-4">Retry</button>
+            </SectionError>
+          ) : announcements.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              {announcements.slice(0, 3).map((announcement) => (
               <article key={announcement.id} className="rounded-xl border border-[#e5e5dc] bg-white p-5">
                 {announcement.publishedAt && <time dateTime={announcement.publishedAt} className="text-xs text-[#68776b]">{new Date(announcement.publishedAt).toLocaleDateString()}</time>}
                 <h3 className="mt-2 text-lg font-semibold text-[#244b33]">{announcement.title}</h3>
-                <p className="mt-2 line-clamp-3 text-sm leading-6 text-[#68776b]">{announcement.summary || 'Read the latest organisation update.'}</p>
-                <Link to={`/announcements/${announcement.slug}`} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[#244b33] hover:underline">Read update <ArrowRight className="h-4 w-4" /></Link>
+                {announcement.summary && <p className="mt-2 line-clamp-3 text-sm leading-6 text-[#68776b]">{announcement.summary}</p>}
+                <Link to={announcement.href} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-[#244b33] hover:underline">Read update <ArrowRight className="h-4 w-4" /></Link>
               </article>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState>There are no published updates at this time.</EmptyState>
+          )}
         </section>
       )}
 
       <section className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
         <SectionHeading
-          eyebrow="Community voices"
-          title="Stories of resilience, shared with dignity"
-          description="Community experiences shared with informed consent and respect."
-          action={{ label: 'All stories', to: '/stories' }}
+          eyebrow={siteContent?.stories.eyebrow || 'Community stories'}
+          title={siteContent?.stories.heading || 'Published community stories'}
+          description={siteContent?.stories.description}
+          action={siteContent ? {
+            label: siteContent.stories.action.label,
+            to: siteContent.stories.action.path,
+          } : undefined}
         />
         {overviewLoading ? (
           <div className="grid gap-5 md:grid-cols-3" aria-label="Loading stories">
@@ -343,7 +471,10 @@ export function HomePage() {
             ))}
           </div>
         ) : overviewError ? (
-          <SectionError>Stories are temporarily unavailable. Please try again later.</SectionError>
+          <SectionError>
+            <p>Stories are temporarily unavailable.</p>
+            <button type="button" onClick={() => void refetchOverview()} className="mt-3 underline underline-offset-4">Retry</button>
+          </SectionError>
         ) : stories.length === 0 ? (
           <EmptyState>New community stories will appear here after publication and consent review.</EmptyState>
         ) : (
@@ -354,7 +485,7 @@ export function HomePage() {
                   <div className="aspect-[8/5] overflow-hidden bg-[#e8e8de]">
                     <ResilientImage
                       src={story.coverImageUrl}
-                      alt={story.title}
+                      alt={story.coverAltText || story.title}
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.025]"
                       fallbackTitle={story.title}
                     />
@@ -396,10 +527,13 @@ export function HomePage() {
       <section className="border-y border-[#e6e5db] bg-[#f1f0e7]">
         <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
           <SectionHeading
-            eyebrow="Public case directory"
-            title="Where support can make a difference"
-            description="Explore needs reviewed by authorised staff. Personal contact details and precise locations remain private."
-            action={{ label: 'People in need', to: '/cases' }}
+            eyebrow={siteContent?.cases.eyebrow || 'Public case directory'}
+            title={siteContent?.cases.heading || 'Verified public cases'}
+            description={siteContent?.cases.description}
+            action={siteContent ? {
+              label: siteContent.cases.action.label,
+              to: siteContent.cases.action.path,
+            } : undefined}
           />
           {casesLoading ? (
             <div className="grid gap-5 md:grid-cols-2" aria-label="Loading public cases">
@@ -408,7 +542,10 @@ export function HomePage() {
               ))}
             </div>
           ) : casesError ? (
-            <SectionError>Public case information is temporarily unavailable. Please try again later.</SectionError>
+            <SectionError>
+              <p>Public case information is temporarily unavailable.</p>
+              <button type="button" onClick={() => void refetchCases()} className="mt-3 underline underline-offset-4">Retry</button>
+            </SectionError>
           ) : cases.length === 0 ? (
             <EmptyState>There are no public cases to display at this time. New listings will appear after review and approval.</EmptyState>
           ) : (
@@ -445,86 +582,92 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="hb-trust-section mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10" aria-labelledby="trust-care-heading">
-        <div className="hb-trust-panel">
-          <div className="hb-trust-intro">
-            <p className="hb-trust-eyebrow">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              Trust and care
-            </p>
-            <h2 id="trust-care-heading" className="hb-trust-heading">
-              Every action must be accountable.
-            </h2>
-            <p className="hb-trust-summary">
-              Clear safeguards, careful review and reliable records guide how HumanityBridge works with communities.
-            </p>
-            <nav aria-label="Trust and safeguarding resources" className="hb-trust-links">
-              <Link to="/impact" className="hb-trust-link">
-                Explore our accountability framework <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-              <Link to="/policies/safeguarding" className="hb-trust-link">
-                Read our safeguarding policy <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            </nav>
+      {siteContent && (
+        <section className="hb-trust-section" aria-labelledby="trust-care-heading">
+          <div className="hb-trust-inner mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
+            <div className="hb-trust-intro">
+              <p className="hb-trust-eyebrow">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                {siteContent.accountability.eyebrow}
+              </p>
+              <h2 id="trust-care-heading" className="hb-trust-heading">
+                {siteContent.accountability.heading}
+              </h2>
+              <p className="hb-trust-summary">{siteContent.accountability.description}</p>
+              <nav aria-label="Trust and safeguarding resources" className="hb-trust-links">
+                <Link to={siteContent.accountability.impactAction.path} className="hb-trust-link">
+                  {siteContent.accountability.impactAction.label} <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+                <Link to={siteContent.accountability.safeguardingAction.path} className="hb-trust-link">
+                  {siteContent.accountability.safeguardingAction.label} <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                </Link>
+              </nav>
+            </div>
+            <ul className="hb-trust-principles">
+              {siteContent.accountability.principles.slice(0, 4).map((principle, index) => {
+                const PrincipleIcon = TRUST_PRINCIPLE_ICONS[index] || ShieldCheck;
+                return (
+                  <li key={principle.title} className="hb-trust-card">
+                    <div className="hb-trust-card-meta">
+                      <span className="hb-trust-card-icon"><PrincipleIcon className="h-5 w-5" aria-hidden="true" /></span>
+                      <span className="hb-trust-index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                    </div>
+                    <h3>{principle.title}</h3>
+                    <p>{principle.description}</p>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
-          <ul className="hb-trust-principles">
-            {principles.map((principle, index) => (
-              <li key={principle.title} className="hb-trust-principle">
-                <span className="hb-trust-index" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-                <div className="min-w-0">
-                  <h3>{principle.title}</h3>
-                  <p>{principle.description}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
+        </section>
+      )}
 
-      <section className="border-y border-[#d9dee1] bg-transparent">
-        <div className="mx-auto grid max-w-7xl gap-8 px-5 py-14 sm:px-8 sm:py-16 lg:grid-cols-[1fr_auto] lg:items-center lg:px-10">
-          <div className="max-w-3xl">
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#697278]">Our purpose</p>
-            <h2 className="mt-3 font-editorial text-3xl font-semibold leading-tight tracking-tight text-[#252a2e] sm:text-4xl">
-              Technology in service of human dignity.
-            </h2>
-            <p className="mt-4 max-w-2xl text-base leading-7 text-[#697278]">
-              HumanityBridge was created to help communities document humanitarian needs, share their stories with consent, and connect with responsible support. Learn about the people, principles and work behind the initiative.
-            </p>
-          </div>
-          <Link to="/about" className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[#30373c] underline decoration-[#aeb5ba] underline-offset-4 hover:text-[#111518] focus-visible:outline">
-            About HumanityBridge <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        </div>
-      </section>
-
-      <section className="bg-[#1e4932] text-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-7 px-5 py-14 sm:px-8 sm:py-16 lg:flex-row lg:items-center lg:justify-between lg:px-10">
-          <div className="max-w-2xl">
-            <p className="text-xs font-bold uppercase tracking-[0.17em] text-[#d7c08c]">Take part</p>
-            <h2 className="mt-3 font-editorial text-3xl font-semibold leading-tight sm:text-4xl">
-              Help turn community needs into meaningful action.
-            </h2>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-[#e2e8df] sm:text-base">
-              Your time, expertise, and partnerships can help communities access responsible support.
-            </p>
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <Link
-              to="/cases"
-              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#f1e7ce] px-5 text-sm font-semibold text-[#294633] transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              Find a case to support <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <Link
-              to="/get-involved"
-              className="inline-flex min-h-12 items-center justify-center rounded-lg border border-white/40 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              Get involved
+      {siteContent && (
+        <section className="border-y border-[#d9dee1] bg-transparent">
+          <div className="mx-auto grid max-w-7xl gap-8 px-5 py-14 sm:px-8 sm:py-16 lg:grid-cols-[1fr_auto] lg:items-center lg:px-10">
+            <div className="max-w-3xl">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#697278]">{siteContent.purpose.eyebrow}</p>
+              <h2 className="mt-3 font-editorial text-3xl font-semibold leading-tight tracking-tight text-[#252a2e] sm:text-4xl">
+                {siteContent.purpose.heading}
+              </h2>
+              <p className="mt-4 max-w-2xl text-base leading-7 text-[#697278]">{siteContent.purpose.description}</p>
+            </div>
+            <Link to={siteContent.purpose.action.path} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[#30373c] underline decoration-[#aeb5ba] underline-offset-4 hover:text-[#111518] focus-visible:outline">
+              {siteContent.purpose.action.label} <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
+
+      {siteContent && (
+        <section className="bg-[#1e4932] text-white">
+          <div className="mx-auto flex max-w-7xl flex-col gap-7 px-5 py-14 sm:px-8 sm:py-16 lg:flex-row lg:items-center lg:justify-between lg:px-10">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold uppercase tracking-[0.17em] text-[#d7c08c]">{siteContent.participation.eyebrow}</p>
+              <h2 className="mt-3 font-editorial text-3xl font-semibold leading-tight sm:text-4xl">
+                {siteContent.participation.heading}
+              </h2>
+              <p className="mt-3 max-w-xl text-sm leading-6 text-[#e2e8df] sm:text-base">
+                {siteContent.participation.description}
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Link
+                to={siteContent.participation.primaryAction.path}
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#f1e7ce] px-5 text-sm font-semibold text-[#294633] transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {siteContent.participation.primaryAction.label} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link
+                to={siteContent.participation.secondaryAction.path}
+                className="inline-flex min-h-12 items-center justify-center rounded-lg border border-white/40 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {siteContent.participation.secondaryAction.label}
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

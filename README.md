@@ -1,16 +1,16 @@
-# HumanityBridge
+# HumanityBridge SS
 
 > **Together for a Dignified and Hopeful Tomorrow.**
 
-HumanityBridge is a community-centred humanitarian coordination and social-impact platform. It helps document genuine community needs, protect beneficiary privacy, review cases responsibly and connect people in need with well-wishers who are willing to help.
+HumanityBridge SS is a community-centred humanitarian coordination and social-impact platform. It helps document genuine community needs, protect beneficiary privacy, review cases responsibly and connect people in need with well-wishers who are willing to help.
 
 ## Our Origin
 
-HumanityBridge began as a personal gift from **Kuei Poch Kuei**, a fourth-year Computer Science student at **Dilla University**, to **Paul Ruot Bayoch Gtaluak**.
+HumanityBridge SS began as a personal gift from **Kuei Poch Kuei**, a fourth-year Computer Science student at **Dilla University**, to **Paul Ruot Bayoch Gtaluak**.
 
 The initiative was conceived in recognition of Paul's dedication to community service. He has devoted considerable time to listening to people, understanding the difficulties they face, identifying those in need and documenting their circumstances so that potential supporters can understand where help is needed.
 
-On **Monday, 16 November 2026, at 2:55 p.m.**, Kuei communicated the initiative to Paul and presented HumanityBridge as a gift intended to help organise, strengthen and facilitate this work.
+On **Monday, 16 November 2026, at 2:55 p.m.**, Kuei communicated the initiative to Paul and presented HumanityBridge SS as a gift intended to help organise, strengthen and facilitate this work.
 
 The platform provides a structured way to register people in need, document their circumstances, organise cases and connect them with well-wishers, individuals and organisations willing to contribute. Its purpose is to support a service-driven vision: **listen to the community, document genuine needs and connect people who need assistance with those willing to provide it.**
 
@@ -42,11 +42,33 @@ Administrative API permissions are enforced server-side. Specialist-role provisi
 
 ### Story publishing and media
 
-Story authors can create private drafts, submit content for review, attach gallery images with alternative text and captions, and edit content with version snapshots. Publication remains a separate permission and requires active narrative, media, identity, and (where relevant) guardian consent. Unpublishing removes a story from public discovery immediately. Public story endpoints return only published stories with active consent.
+Story authors can create private drafts, submit content for review, attach gallery images with meaningful alternative text and captions, and edit content with version snapshots. The administration composer groups story information, content, media, location, consent, and editorial review, and generates editable URL slugs from titles. Reviewers can search and filter real story records, inspect audit history, assign editors, and record workflow decisions.
+
+Publication requires active documented narrative consent, securely linked private evidence, independent consent verification, any applicable guardian and media consent, and completed identity-protection review of text, images, and identifying details. Consent evidence is stored under the private media scope and is never exposed through public story or media responses. Withdrawing consent immediately removes the story from public discovery. Content changes invalidate prior consent and identity reviews; revised content must pass those checks again before publication. `RESUBMITTED` is recorded as a review event, not a primary story status.
+
+Existing stories are retained, but any record missing the new evidence or review requirements remains unavailable publicly until an authorized reviewer clears it.
+
+The development seed command ensures the platform's default story categories exist on a populated database without inserting demo stories or operational records. Story authoring remains disabled with an explicit message if no category data is available.
 
 Local development uses the existing local media adapter. Production requires `MEDIA_STORAGE_PROVIDER=s3` and an S3-compatible bucket configured with `S3_BUCKET` and `S3_REGION`; set `S3_ENDPOINT` and access-key credentials for Cloudflare R2 or another compatible service. AWS deployments may use workload identity instead of static credentials. Public media remains served through the API, which checks current publication and consent before returning each object. External images are accepted only from exact hostnames in `STORY_IMAGE_ALLOWED_HOSTS`; the application does not fetch remote URLs server-side.
 
-Before deploying the story version/gallery changes, back up MySQL and apply the generated migrations with `npm run db:migrate`. Production startup intentionally fails when durable S3-compatible media storage is not configured.
+Before deploying story moderation or schema changes, back up MySQL and apply the generated migrations with `npm run db:migrate`. Production startup intentionally fails when durable S3-compatible media storage is not configured.
+
+### Campaign management and funding
+
+Campaign drafts are created and edited in the administrator campaign register, then assigned to an independent reviewer and coordinator before submission. The lifecycle is `DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `SCHEDULED`, `ACTIVE`, `PAUSED`, `COMPLETED`, `CANCELLED`, and `ARCHIVED`; scheduled campaigns are activated by the server after their publication and start times. Completion requires an accountable programme decision and rationale, not merely reaching the fundraising target.
+
+Campaign funding statistics are queried from donation and refund records, count only timestamped confirmed donations with a verified bank-transfer or webhook-verified successful payment source, and subtract completed refunds. Pending, failed, refunded, reversed, disputed, and excluded unverified records remain distinguishable. Currency totals are reported separately and are never added or converted. The platform does not provide online payment processing; external bank transfers are reviewed through the existing contribution workflow.
+
+Assigned coordinators can submit aggregate beneficiary reach, programme activities, outcomes, and optional supporting evidence for administrative verification. Evidence remains private and access-controlled; reports should not include beneficiary names or identifying details.
+
+### Public content and listing APIs
+
+The public campaign, story, and verified-case listings support database-side search and pagination through `GET /api/v1/campaigns`, `GET /api/v1/stories`, and `GET /api/v1/cases`. Use `page` (starting at 1) and `limit` (default 12, maximum 50); responses preserve the `data` array and include `meta: { page, limit, total, totalPages }`. Search uses `q`; campaigns accept `status=ACTIVE|COMPLETED`, stories accept a category slug, and cases accept category, region, and urgency filters. Invalid pagination, overlong searches, and invalid filters return `400`.
+
+Public campaign totals include only verified successful contributions, net of completed refunds. Case-detail contribution totals are USD-only and follow the same verification and refund rules. Public campaign detail responses expose aggregate totals, not supporter identities, email addresses, or donation references. Scheduled, not-yet-published, expired, deleted, and otherwise non-public campaigns are not listed or addressable.
+
+Administrators with `admin:settings:manage` can read and update homepage, hero, and footer content through `GET` and `PUT /api/v1/admin/site-content`. Hero artwork is selected from managed media uploaded with the `PUBLIC_SITE` scope; the public overview resolves the configured media ID only while it remains eligible, and referenced images cannot be deleted. The website-content editor is available from the administrator dashboard.
 
 ### Public Impact Centre reporting
 
@@ -57,15 +79,17 @@ Reporting rules:
 - Verified public cases require `VERIFIED` status, public publication, beneficiary consent, reviewer and verification timestamp, a matching public `VERIFIED` review record, and guardian consent for child-related cases. Deleted, withdrawn, rejected, and unverified cases are excluded.
 - Reported reach is the sum of `affected_count` for eligible cases. It is explicitly not a unique-beneficiary count: the schema has no stable privacy-safe beneficiary key, so unique beneficiaries are unavailable and case totals must not be interpreted as deduplicated people.
 - Geographic rows are country-level only and require at least five distinct verified public cases per country. Community names and precise location details are not exposed.
-- Active campaigns count non-deleted campaign rows with `ACTIVE` status, matching the public campaign listing. The database has no separate programme or project tables, so programme and completed-project figures are not inferred from campaigns or closed cases.
+- Active campaigns count non-deleted `ACTIVE` campaigns whose publication and date windows make them publicly available, matching the public campaign listing. The database has no separate programme or project tables, so programme and completed-project figures are not inferred from campaigns or closed cases.
 - Financial totals include confirmed USD donations with confirmation timestamps and USD distributions attached to eligible public cases. Other donation currencies are excluded rather than combined or converted. Trend charts use stored transaction/distribution dates; the selected period filters trends, while headline totals are all-time.
 - Public responses contain only aggregates, status, timestamps, and reporting-period metadata. Empty reports return `reportingStatus: EMPTY`; database/query failures return an error and are not represented as a successful empty report.
 
 ## External Contributions — No Online Payment Processing
 
-HumanityBridge does **not** provide a payment gateway, process card payments or accept online payments through the platform.
+HumanityBridge SS does **not** provide a payment gateway, process card payments or accept online payments through the platform.
 
-Where a contribution is arranged externally, authorised staff may record the completed bank transfer and submit its supporting bank evidence. An administrator reviews the record before an organisational acknowledgement receipt is issued. The HumanityBridge receipt is not a bank-issued receipt and does not independently prove settlement.
+Where a contribution is arranged externally, authorised staff may record the completed bank transfer and submit its supporting bank evidence. An administrator reviews the record before an organisational acknowledgement receipt is issued. The HumanityBridge SS receipt is not a bank-issued receipt and does not independently prove settlement.
+
+Community Coordinators submit incoming contributions from the **External Contributions** workspace. A different administrator must compare the private evidence with the organisation's bank statement before the contribution appears as confirmed in the Donations & Ledger panel. This incoming-contribution process is separate from case-linked beneficiary disbursements in **Bank Transfers & Receipts**.
 
 Contributors should independently confirm the organisation's authorised banking details before making any transfer. Do not send funds to an unverified personal account.
 
@@ -75,6 +99,12 @@ Requirements: Node.js 22.13 or newer and npm 10 or newer.
 
     npm install
     cp .env.example .env
+
+Before starting the server for the first time, generate a persistent CSRF secret with
+`node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and
+put the output in `.env` as `CSRF_SECRET=...`. Keep the value unchanged across
+restarts; the server fails fast if it is missing or shorter than 32 characters.
+
     npm run dev
 
 SQLite is the default local database. Keep `USE_MYSQL=false`, leave `DATABASE_URL` empty and optionally set `SQLITE_DB_PATH`. The application creates the database and initial schema automatically.
@@ -98,6 +128,8 @@ Run the complete local quality suite:
     npm run lint
     npm run test:sqlite
     npm run test:security
+    npm run test:site-content
+    npm run test:public-content
     npm test
     npm run build
 
@@ -114,6 +146,8 @@ Run the acceptance and security regression suites:
 
     npm test
     npm run test:security
+    npm run test:site-content
+    npm run test:public-content
     npm run lint
     npm run build
 
@@ -130,4 +164,4 @@ Run the acceptance and security regression suites:
 
 ## Project Status
 
-HumanityBridge is an evolving software platform. A successful build or automated test run does not, by itself, constitute a security certification or confirmation that the organisation is legally registered. Production deployment should follow staging validation, operational readiness checks and an independent security review.
+HumanityBridge SS is an evolving software platform. A successful build or automated test run does not, by itself, constitute a security certification or confirmation that the organisation is legally registered. Production deployment should follow staging validation, operational readiness checks and an independent security review.

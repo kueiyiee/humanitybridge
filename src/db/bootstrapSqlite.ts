@@ -274,9 +274,15 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
       consent_identity INTEGER NOT NULL DEFAULT 0,
       guardian_consent_recorded INTEGER NOT NULL DEFAULT 0,
       consent_reference TEXT,
+      consent_evidence_media_id INTEGER,
       consent_verified_by INTEGER REFERENCES users(id),
       consent_verified_at TEXT,
       consent_expires_at TEXT,
+      identity_text_reviewed INTEGER NOT NULL DEFAULT 0,
+      identity_media_reviewed INTEGER NOT NULL DEFAULT 0,
+      identity_details_reviewed INTEGER NOT NULL DEFAULT 0,
+      identity_protection_reviewed_by INTEGER REFERENCES users(id),
+      identity_protection_reviewed_at TEXT,
       withdrawn_at TEXT,
       recorded_at TEXT NOT NULL
     );
@@ -335,12 +341,25 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT NOT NULL,
       title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Other',
       summary TEXT NOT NULL,
       description TEXT NOT NULL,
+      objectives TEXT,
       target_amount REAL NOT NULL,
       raised_amount REAL NOT NULL DEFAULT 0,
       currency TEXT NOT NULL DEFAULT 'USD',
       cover_image_url TEXT,
+      cover_media_id INTEGER REFERENCES media_files(id),
+      cover_alt_text TEXT,
+      gallery_json TEXT,
+      beneficiary_target INTEGER,
+      expected_impact TEXT,
+      location TEXT,
+      publication_at TEXT,
+      publication_requested_by INTEGER REFERENCES users(id),
+      timezone TEXT NOT NULL DEFAULT 'Africa/Juba',
+      reviewer_id INTEGER REFERENCES users(id),
+      internal_notes TEXT,
       status TEXT NOT NULL DEFAULT 'DRAFT',
       start_date TEXT NOT NULL,
       end_date TEXT NOT NULL,
@@ -378,6 +397,25 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS ix_campaign_assignments_campaign ON campaign_assignments(campaign_id);
     CREATE INDEX IF NOT EXISTS ix_campaign_assignments_coordinator ON campaign_assignments(coordinator_id);
 
+    CREATE TABLE IF NOT EXISTS campaign_impact_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+      coordinator_id INTEGER NOT NULL REFERENCES users(id),
+      actual_beneficiaries_reached INTEGER NOT NULL,
+      funds_utilized REAL NOT NULL,
+      currency TEXT NOT NULL,
+      activities_completed TEXT NOT NULL,
+      outcomes_achieved TEXT NOT NULL,
+      evidence_media_id INTEGER REFERENCES media_files(id),
+      status TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
+      verification_notes TEXT,
+      verified_by INTEGER REFERENCES users(id),
+      submitted_at TEXT NOT NULL,
+      verified_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_campaign_impact_reports_campaign ON campaign_impact_reports(campaign_id);
+    CREATE INDEX IF NOT EXISTS ix_campaign_impact_reports_status ON campaign_impact_reports(status);
+
     CREATE TABLE IF NOT EXISTS donations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       donation_reference TEXT NOT NULL,
@@ -396,6 +434,28 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS ux_donations_reference ON donations(donation_reference);
     CREATE INDEX IF NOT EXISTS ix_donations_status ON donations(status);
+
+    CREATE TABLE IF NOT EXISTS external_contribution_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      donation_id INTEGER NOT NULL UNIQUE REFERENCES donations(id),
+      submitted_by INTEGER NOT NULL REFERENCES users(id),
+      evidence_media_id INTEGER NOT NULL REFERENCES media_files(id),
+      bank_name TEXT NOT NULL,
+      bank_reference TEXT NOT NULL,
+      transfer_date TEXT NOT NULL,
+      notes TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
+      reviewed_by INTEGER REFERENCES users(id),
+      verification_notes TEXT,
+      receipt_number TEXT UNIQUE,
+      reviewed_at TEXT,
+      receipt_issued_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CONSTRAINT ux_external_contribution_bank_reference UNIQUE(bank_name, bank_reference)
+    );
+    CREATE INDEX IF NOT EXISTS ix_external_contribution_status ON external_contribution_records(status);
+    CREATE INDEX IF NOT EXISTS ix_external_contribution_submitter ON external_contribution_records(submitted_by);
 
     CREATE TABLE IF NOT EXISTS payment_transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -561,6 +621,7 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
 
     CREATE TABLE IF NOT EXISTS cms_content (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      publication_reference TEXT,
       type TEXT NOT NULL,
       slug TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -853,6 +914,100 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
 
   `);
 
+  const cmsColumns = sqlite.prepare('PRAGMA table_info(cms_content)').all() as Array<{ name: string }>;
+  if (!cmsColumns.some((column) => column.name === 'publication_reference')) {
+    sqlite.exec('ALTER TABLE cms_content ADD COLUMN publication_reference TEXT');
+  }
+  sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS ux_cms_content_publication_reference ON cms_content(publication_reference)');
+  sqlite.prepare(
+    `UPDATE cms_content
+     SET publication_reference = 'HBS-' || substr(created_at, 1, 4) || '-' || printf('%06d', id)
+     WHERE publication_reference IS NULL`,
+  ).run();
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS cms_content_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      content_id INTEGER NOT NULL REFERENCES cms_content(id),
+      version_number INTEGER NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      changed_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      UNIQUE(content_id, version_number)
+    );
+    CREATE INDEX IF NOT EXISTS ix_cms_content_versions_content ON cms_content_versions(content_id);
+  `);
+
+  for (const table of ['volunteer_applications', 'partnership_enquiries', 'contact_messages']) {
+    const rows = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    const columns = new Set(rows.map((row) => row.name));
+    const add = (name: string, definition: string) => {
+      if (!columns.has(name)) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+    };
+    add('reference_code', 'TEXT');
+    add('priority', "TEXT NOT NULL DEFAULT 'NORMAL'");
+    add('assigned_admin_id', 'INTEGER REFERENCES users(id)');
+    add('submission_key', 'TEXT');
+    add('received_at', 'TEXT');
+    add('read_at', 'TEXT');
+    add('assigned_at', 'TEXT');
+    add('reviewed_at', 'TEXT');
+    add('responded_at', 'TEXT');
+    add('resolved_at', 'TEXT');
+    add('closed_at', 'TEXT');
+    add('archived_at', 'TEXT');
+    add('last_updated_at', 'TEXT');
+  }
+
+  const volunteerColumns = sqlite.prepare('PRAGMA table_info(volunteer_applications)').all() as Array<{ name: string }>;
+  const volunteerNames = new Set(volunteerColumns.map((column) => column.name));
+  for (const [name, definition] of [
+    ['country', 'TEXT'],
+    ['areas_of_interest', 'TEXT'],
+    ['experience', 'TEXT'],
+    ['consent', 'INTEGER NOT NULL DEFAULT 0'],
+  ] as Array<[string, string]>) {
+    if (!volunteerNames.has(name)) sqlite.exec(`ALTER TABLE volunteer_applications ADD COLUMN ${name} ${definition}`);
+  }
+  const partnershipColumns = sqlite.prepare('PRAGMA table_info(partnership_enquiries)').all() as Array<{ name: string }>;
+  const partnershipNames = new Set(partnershipColumns.map((column) => column.name));
+  for (const [name, definition] of [
+    ['phone', 'TEXT'],
+    ['country', 'TEXT'],
+    ['partnership_category', 'TEXT'],
+    ['expected_contribution', 'TEXT'],
+  ] as Array<[string, string]>) {
+    if (!partnershipNames.has(name)) sqlite.exec(`ALTER TABLE partnership_enquiries ADD COLUMN ${name} ${definition}`);
+  }
+  const contactColumns = sqlite.prepare('PRAGMA table_info(contact_messages)').all() as Array<{ name: string }>;
+  const contactNames = new Set(contactColumns.map((column) => column.name));
+  if (!contactNames.has('phone')) sqlite.exec('ALTER TABLE contact_messages ADD COLUMN phone TEXT');
+  if (!contactNames.has('category')) sqlite.exec("ALTER TABLE contact_messages ADD COLUMN category TEXT NOT NULL DEFAULT 'GENERAL_CONTACT'");
+
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS communication_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      record_type TEXT NOT NULL,
+      record_id INTEGER NOT NULL,
+      note TEXT NOT NULL,
+      author_id INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_communication_notes_record ON communication_notes(record_type, record_id);
+    CREATE TABLE IF NOT EXISTS communication_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      record_type TEXT NOT NULL,
+      record_id INTEGER NOT NULL,
+      event_type TEXT NOT NULL,
+      actor_id INTEGER REFERENCES users(id),
+      details TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_communication_events_record ON communication_events(record_type, record_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_volunteer_applications_submission_key ON volunteer_applications(submission_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_partnership_enquiries_submission_key ON partnership_enquiries(submission_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_contact_messages_submission_key ON contact_messages(submission_key);
+  `);
+
   const documentColumns = sqlite.prepare('PRAGMA table_info(issued_documents)').all() as Array<{ name: string }>;
   if (!documentColumns.some((column) => column.name === 'content_json')) {
     sqlite.exec('ALTER TABLE issued_documents ADD COLUMN content_json TEXT');
@@ -891,16 +1046,111 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
       sqlite.exec(`ALTER TABLE stories ADD COLUMN ${column} ${definition}`);
     }
   }
+  const campaignColumns = sqlite.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
+  const campaignAdditiveColumns: Array<[string, string]> = [
+    ['category', "TEXT NOT NULL DEFAULT 'Other'"],
+    ['objectives', 'TEXT'],
+    ['cover_media_id', 'INTEGER REFERENCES media_files(id)'],
+    ['cover_alt_text', 'TEXT'],
+    ['gallery_json', 'TEXT'],
+    ['beneficiary_target', 'INTEGER'],
+    ['expected_impact', 'TEXT'],
+    ['location', 'TEXT'],
+    ['publication_at', 'TEXT'],
+    ['publication_requested_by', 'INTEGER REFERENCES users(id)'],
+    ['timezone', "TEXT NOT NULL DEFAULT 'Africa/Juba'"],
+    ['reviewer_id', 'INTEGER REFERENCES users(id)'],
+    ['internal_notes', 'TEXT'],
+  ];
+  for (const [column, definition] of campaignAdditiveColumns) {
+    if (!campaignColumns.some((item) => item.name === column)) {
+      sqlite.exec(`ALTER TABLE campaigns ADD COLUMN ${column} ${definition}`);
+    }
+  }
   const consentColumns = sqlite.prepare('PRAGMA table_info(story_consents)').all() as Array<{ name: string }>;
   const consentAdditiveColumns: Array<[string, string]> = [
     ['consent_reference', 'TEXT'],
+    ['consent_evidence_media_id', 'INTEGER'],
     ['consent_verified_by', 'INTEGER'],
     ['consent_verified_at', 'TEXT'],
     ['consent_expires_at', 'TEXT'],
+    ['identity_text_reviewed', 'INTEGER NOT NULL DEFAULT 0'],
+    ['identity_media_reviewed', 'INTEGER NOT NULL DEFAULT 0'],
+    ['identity_details_reviewed', 'INTEGER NOT NULL DEFAULT 0'],
+    ['identity_protection_reviewed_by', 'INTEGER'],
+    ['identity_protection_reviewed_at', 'TEXT'],
   ];
   for (const [column, definition] of consentAdditiveColumns) {
     if (!consentColumns.some((item) => item.name === column)) {
       sqlite.exec(`ALTER TABLE story_consents ADD COLUMN ${column} ${definition}`);
     }
   }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS support_contributions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reference_code TEXT NOT NULL UNIQUE,
+      target_type TEXT NOT NULL DEFAULT 'GENERAL',
+      story_id INTEGER REFERENCES stories(id),
+      case_id INTEGER REFERENCES humanitarian_cases(id),
+      campaign_id INTEGER REFERENCES campaigns(id),
+      contribution_type TEXT NOT NULL,
+      item_type TEXT,
+      donor_name TEXT NOT NULL,
+      donor_email TEXT NOT NULL,
+      donor_phone TEXT,
+      is_anonymous INTEGER NOT NULL DEFAULT 0,
+      message TEXT,
+      amount REAL,
+      currency TEXT,
+      payment_method TEXT,
+      payment_provider TEXT,
+      payment_reference TEXT,
+      payment_date TEXT,
+      evidence_filename TEXT,
+      evidence_mime_type TEXT,
+      evidence_size_bytes INTEGER,
+      item_description TEXT,
+      quantity TEXT,
+      estimated_value REAL,
+      estimated_value_currency TEXT,
+      delivery_method TEXT,
+      expected_delivery_date TEXT,
+      status TEXT NOT NULL DEFAULT 'SUBMITTED',
+      donation_reference TEXT UNIQUE,
+      submission_key TEXT UNIQUE,
+      reviewed_by INTEGER REFERENCES users(id),
+      review_notes TEXT,
+      reviewed_at TEXT,
+      received_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_support_contributions_status ON support_contributions(status);
+    CREATE INDEX IF NOT EXISTS ix_support_contributions_campaign ON support_contributions(campaign_id);
+    CREATE INDEX IF NOT EXISTS ix_support_contributions_case ON support_contributions(case_id);
+    CREATE INDEX IF NOT EXISTS ix_support_contributions_story ON support_contributions(story_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_support_contributions_payment_reference ON support_contributions(payment_provider, payment_reference);
+    CREATE TABLE IF NOT EXISTS community_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      resource_type TEXT NOT NULL,
+      story_id INTEGER REFERENCES stories(id) ON DELETE CASCADE,
+      case_id INTEGER REFERENCES humanitarian_cases(id) ON DELETE CASCADE,
+      campaign_id INTEGER REFERENCES campaigns(id) ON DELETE CASCADE,
+      author_name TEXT NOT NULL,
+      author_email TEXT NOT NULL,
+      is_anonymous INTEGER NOT NULL DEFAULT 0,
+      comment_body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      submission_key TEXT UNIQUE,
+      moderation_notes TEXT,
+      moderated_by INTEGER REFERENCES users(id),
+      moderated_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ix_community_comments_status ON community_comments(status);
+    CREATE INDEX IF NOT EXISTS ix_community_comments_story ON community_comments(story_id);
+    CREATE INDEX IF NOT EXISTS ix_community_comments_case ON community_comments(case_id);
+    CREATE INDEX IF NOT EXISTS ix_community_comments_campaign ON community_comments(campaign_id);
+  `);
 }

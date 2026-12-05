@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, Clock3 } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { formatOrganizationTimestamp } from '../../utils/dateTime';
 
 interface NotificationRecord {
   id: number;
@@ -65,7 +66,7 @@ export function AdminNotificationsPanel() {
     <section className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-editorial text-2xl font-semibold">Notifications Centre</h1>
+          <h1 className="font-editorial text-2xl font-semibold">Notifications & Alerts</h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Administrative alerts and updates for your account.</p>
         </div>
         <button
@@ -100,7 +101,7 @@ export function AdminNotificationsPanel() {
                 {!item.isRead && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-300/10 dark:text-sky-200">NEW</span>}
               </div>
               <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{item.message}</p>
-              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><Clock3 className="h-3 w-3" />{new Date(item.createdAt).toLocaleString()}</p>
+              <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><Clock3 className="h-3 w-3" />{formatOrganizationTimestamp(item.createdAt)}</p>
             </div>
             {!item.isRead && <button type="button" disabled={actionPending !== null} onClick={() => void markRead(item.id)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold disabled:cursor-wait disabled:opacity-50 dark:border-slate-700">{actionPending === `read:${item.id}` ? 'Updating…' : 'Mark read'}</button>}
           </article>

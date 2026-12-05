@@ -1,79 +1,175 @@
 import React, { Suspense, lazy, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import {
-  Bell,
-  BookOpen,
-  DollarSign,
-  FileCheck2,
-  Files,
-  Handshake,
-  Landmark,
-  LayoutDashboard,
-  Megaphone,
-  Settings,
-  ShieldAlert,
-  Users,
-} from 'lucide-react';
-import { DashboardLayout, type DashboardNavItem } from '../../layouts/DashboardLayout';
+import { canAccessDashboardItem, DashboardLayout, type DashboardNavItem } from '../../layouts/DashboardLayout';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiRequest } from '../../services/api';
 import { ROLE_DISPLAY_NAMES } from '../../../packages/shared/types';
 import { AdminDashboardOverview } from './AdminDashboardOverview';
 import type { AdminDashboardData } from './AdminDashboardTypes';
-import { AdminBankTransfersPanel } from './AdminBankTransfersPanel';
+const AdminBankTransfersPanel = lazy(() =>
+  import('./AdminBankTransfersPanel').then((module) => ({ default: module.AdminBankTransfersPanel })),
+);
+const AdminCommentModerationPanel = lazy(() =>
+  import('./AdminCommunityEngagement').then((module) => ({ default: module.AdminCommentModerationPanel })),
+);
+const AdminContributionReviewPanel = lazy(() =>
+  import('./AdminCommunityEngagement').then((module) => ({ default: module.AdminContributionReviewPanel })),
+);
 const AdminDocumentCentre = lazy(() =>
   import('./AdminDocumentCentre').then((module) => ({ default: module.AdminDocumentCentre })),
 );
-import { AdminNotificationsPanel } from './AdminNotificationsPanel';
-import { ContentStudioPanel } from './ContentStudioPanel';
+const AdminNotificationsPanel = lazy(() =>
+  import('./AdminNotificationsPanel').then((module) => ({ default: module.AdminNotificationsPanel })),
+);
+const AdminCommunicationCentre = lazy(() =>
+  import('./AdminCommunicationCentre').then((module) => ({ default: module.AdminCommunicationCentre })),
+);
+import { formatOrganizationTimestamp } from '../../utils/dateTime';
+const MfaSettingsPanel = lazy(() =>
+  import('../../components/security/MfaSettingsPanel').then((module) => ({ default: module.MfaSettingsPanel })),
+);
+const AdminOutreachAndNewsPanel = lazy(() =>
+  import('./AdminOperationsPanels').then((module) => ({ default: module.AdminOutreachAndNewsPanel })),
+);
 import {
-  AdminCampaignsPanel,
-  AdminCasesPanel,
-  AdminOutreachAndNewsPanel,
-  AdminStoriesPanel,
-} from './AdminOperationsPanels';
+  PUBLISHING_CATEGORIES,
+  PUBLISHING_LEGACY_TABS,
+  UnifiedPublishingCentre,
+  type PublishingCategoryId,
+} from './UnifiedPublishingCentre';
 import {
-  AdminFinancialsPanel,
-  AdminAuditPanel,
-  AdminSafeguardingAndSettingsPanel,
-  AdminUsersPanel,
-} from './AdminGovernancePanels';
+  ADMIN_CENTRE_MODULES,
+  ADMIN_NAV,
+  centreForModule,
+  isAdminCentreId,
+  type AdminCentreId,
+} from './adminNavigation';
+const AdminContributionVerificationPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminContributionVerificationPanel })),
+);
+const AdminFinancialReportsPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminFinancialReportsPanel })),
+);
+const AdminFinancialsPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminFinancialsPanel })),
+);
+const AdminAuditPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminAuditPanel })),
+);
+const AdminSafeguardingAndSettingsPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminSafeguardingAndSettingsPanel })),
+);
+const AdminUsersPanel = lazy(() =>
+  import('./AdminGovernancePanels').then((module) => ({ default: module.AdminUsersPanel })),
+);
 
-const ADMIN_NAV: DashboardNavItem[] = [
-  { id: 'overview', label: 'Executive Overview', icon: <LayoutDashboard className="w-4 h-4" />, group: 'Overview', permission: 'admin:dashboard:read' },
-  { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" />, group: 'Governance', permission: 'admin:dashboard:read' },
-  { id: 'users', label: 'Users & Coordinators', icon: <Users className="w-4 h-4" />, group: 'Operations', permission: 'admin:users:manage' },
-  { id: 'cases', label: 'Case Verification', icon: <FileCheck2 className="w-4 h-4" />, group: 'Operations', permission: 'admin:cases:review' },
-  { id: 'stories', label: 'Story Moderation', icon: <BookOpen className="w-4 h-4" />, group: 'Operations', permission: 'admin:stories:moderate' },
-  { id: 'campaigns', label: 'Campaigns', icon: <Megaphone className="w-4 h-4" />, group: 'Operations', permission: 'admin:campaigns:manage' },
-  { id: 'outreach', label: 'Outreach & News', icon: <Handshake className="w-4 h-4" />, group: 'Operations', permission: 'admin:outreach:manage' },
-  { id: 'content-studio', label: 'Content Studio', icon: <BookOpen className="w-4 h-4" />, group: 'Operations', permission: 'admin:news:manage' },
-  { id: 'financials', label: 'Donations & Ledger', icon: <DollarSign className="w-4 h-4" />, group: 'Finance', permission: 'admin:donations:reconcile' },
-  { id: 'bank-transfers', label: 'Bank Transfers & Receipts', icon: <Landmark className="w-4 h-4" />, group: 'Finance', permission: 'admin:donations:reconcile' },
-  { id: 'safeguarding', label: 'Safeguarding & Privacy', icon: <ShieldAlert className="w-4 h-4" />, group: 'Governance', permission: 'admin:safeguarding:manage' },
-  { id: 'documents', label: 'Document Centre', icon: <Files className="w-4 h-4" />, group: 'Governance', permission: 'admin:documents:manage' },
-  { id: 'audit', label: 'Audit Trail', icon: <ShieldAlert className="w-4 h-4" />, group: 'Governance', permission: 'admin:audit:read' },
-  { id: 'settings', label: 'Settings & Audit Logs', icon: <Settings className="w-4 h-4" />, group: 'Governance', permission: 'admin:settings:manage' },
-];
+function AdminCentreNavigation({
+  centreId,
+  activeModuleId,
+  onSelect,
+  permissions,
+}: {
+  centreId: AdminCentreId;
+  activeModuleId: string;
+  onSelect: (moduleId: string) => void;
+  permissions: string[];
+}) {
+  const centreLabel = ADMIN_NAV.find((item) => item.id === centreId)?.label || 'Administration';
+  const modules = ADMIN_CENTRE_MODULES[centreId].filter((item) =>
+    canAccessDashboardItem(item, permissions),
+  );
+
+  return (
+    <nav
+      aria-label={`${centreLabel} workspaces`}
+      className="mb-5 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-[#0D223D]"
+    >
+      {modules.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          aria-current={activeModuleId === item.id ? 'page' : undefined}
+          onClick={() => onSelect(item.id)}
+          className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 ${
+            activeModuleId === item.id
+              ? 'bg-[#0B1F3A] text-white dark:bg-[#00BCEB] dark:text-[#071324]'
+              : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-white/10'
+          }`}
+        >
+          <span aria-hidden="true">{item.icon}</span>
+          {item.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
 
 function formatHealthTimestamp(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? 'Time unavailable'
-    : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return formatOrganizationTimestamp(value);
 }
 
 export function AdminDashboard() {
   const { user, permissions } = useAuth();
+  const [dashboardRange, setDashboardRange] = useState(() => {
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCDate(1);
+    start.setUTCMonth(start.getUTCMonth() - 5);
+    return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+  });
   const [activeTab, setActiveTab] = useState('overview');
+  const [selectedCentreModules, setSelectedCentreModules] = useState<Record<AdminCentreId, string>>({
+    'community-centre': 'community-comments',
+    'finance-centre': 'financials',
+    'people-centre': 'users',
+    'governance-centre': 'safeguarding',
+    'system-administration': 'settings',
+  });
+  const [publishingRequest, setPublishingRequest] = useState<{ category: PublishingCategoryId; revision: number } | null>(null);
+  const selectCentreModule = (centreId: AdminCentreId, moduleId: string) => {
+    const item = ADMIN_CENTRE_MODULES[centreId].find((candidate) => candidate.id === moduleId);
+    if (!item || !canAccessDashboardItem(item, permissions)) return;
+    setSelectedCentreModules((current) => ({ ...current, [centreId]: moduleId }));
+    setActiveTab(centreId);
+  };
   const navigateToTab = (tab: string) => {
+    const legacyCategory = PUBLISHING_LEGACY_TABS[tab];
+    if (legacyCategory) {
+      const category = PUBLISHING_CATEGORIES.find((candidate) => candidate.id === legacyCategory);
+      if (category?.permissions.some((permission) => permissions.includes(permission))) {
+        setPublishingRequest((current) => ({ category: legacyCategory, revision: (current?.revision || 0) + 1 }));
+        setActiveTab('publishing-centre');
+      }
+      return;
+    }
+    const centreId = centreForModule(tab);
+    if (centreId) {
+      selectCentreModule(centreId, tab);
+      return;
+    }
     const item = ADMIN_NAV.find((candidate) => candidate.id === tab);
-    if (item?.permission && permissions.includes(item.permission)) setActiveTab(tab);
+    if (!item || !canAccessDashboardItem(item, permissions)) return;
+    if (isAdminCentreId(tab)) {
+      const selectedModule = selectedCentreModules[tab];
+      const selectedItem = ADMIN_CENTRE_MODULES[tab].find((candidate) => candidate.id === selectedModule);
+      if (!selectedItem || !canAccessDashboardItem(selectedItem, permissions)) {
+        const firstAvailable = ADMIN_CENTRE_MODULES[tab].find((candidate) =>
+          canAccessDashboardItem(candidate, permissions),
+        );
+        if (firstAvailable) {
+          setSelectedCentreModules((current) => ({ ...current, [tab]: firstAvailable.id }));
+        }
+      }
+    }
+    setActiveTab(tab);
   };
 
   const { data, isPending, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ['admin-dashboard'],
-    queryFn: () => apiRequest<AdminDashboardData>('/admin/dashboard'),
+    queryKey: ['admin-dashboard', dashboardRange.from, dashboardRange.to],
+    queryFn: () => apiRequest<AdminDashboardData>(`/admin/dashboard?from=${dashboardRange.from}&to=${dashboardRange.to}`),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: notificationsData } = useQuery({
@@ -83,15 +179,38 @@ export function AdminDashboard() {
     refetchInterval: 60_000,
   });
 
+  const { data: liveness, isPending: livenessPending, isError: livenessError } = useQuery({
+    queryKey: ['platform-health-liveness'],
+    queryFn: async () => {
+      const response = await fetch('/api/health/live', { cache: 'no-store' });
+      const payload = await response.json() as { success?: boolean; data?: { status?: string } };
+      if (!response.ok || payload.success !== true || payload.data?.status !== 'alive') {
+        throw new Error('The platform liveness check did not confirm availability.');
+      }
+      return payload.data.status;
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+  const { data: readiness, isError: readinessError } = useQuery({
+    queryKey: ['platform-health-readiness'],
+    queryFn: async () => {
+      const response = await fetch('/api/health/ready', { cache: 'no-store' });
+      const payload = await response.json() as {
+        data?: { status?: string; database?: { dialect?: string; status?: string } };
+      };
+      if (!payload.data?.status) throw new Error('The platform readiness check returned an invalid response.');
+      return payload.data;
+    },
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+
   const dashboard = data?.data;
   const systemHealth = dashboard?.systemHealth;
-  const systemHealthy = systemHealth
-    ? systemHealth.api === 'available' &&
-      systemHealth.databaseStatus === 'connected' &&
-      systemHealth.privateStorageStatus === 'available' &&
-      systemHealth.publicMediaStatus === 'available'
-    : false;
-  const healthChecks = systemHealth
+  const systemHealthChecks = systemHealth
     ? [
         { label: 'API', value: systemHealth.api },
         { label: `Database (${systemHealth.database.toUpperCase()})`, value: systemHealth.databaseStatus },
@@ -99,6 +218,30 @@ export function AdminDashboard() {
         { label: 'Public media', value: systemHealth.publicMediaStatus },
       ]
     : [];
+  const systemHealthy = systemHealthChecks.length > 0 && systemHealthChecks.every((check) =>
+    check.value === 'available' || check.value === 'connected',
+  );
+  const healthStatus = !systemHealth
+    ? readiness?.status === 'not_ready'
+      ? 'Degraded'
+      : !livenessError && !readinessError && liveness === 'alive' && readiness?.status === 'ready'
+        ? 'Operational'
+        : 'Monitoring Required'
+    : systemHealth.api !== 'available'
+      ? 'Service Unavailable'
+      : systemHealthy
+        ? 'Operational'
+        : 'Degraded';
+  const healthStatusClass = `is-${healthStatus.toLowerCase().replaceAll(' ', '-')}`;
+  const activeCentreId = isAdminCentreId(activeTab) ? activeTab : null;
+  const activeCentreModules = activeCentreId
+    ? ADMIN_CENTRE_MODULES[activeCentreId].filter((item) => canAccessDashboardItem(item, permissions))
+    : [];
+  const activeCentreModule = activeCentreId
+    ? activeCentreModules.some((item) => item.id === selectedCentreModules[activeCentreId])
+      ? selectedCentreModules[activeCentreId]
+      : activeCentreModules[0]?.id
+    : undefined;
   return (
     <DashboardLayout
       title="Administration Console"
@@ -106,29 +249,26 @@ export function AdminDashboard() {
       navItems={ADMIN_NAV}
       activeTab={activeTab}
       onSelectTab={navigateToTab}
+      onNotificationsClick={permissions.includes('admin:dashboard:read') ? () => navigateToTab('notifications') : undefined}
+      notificationsActive={activeTab === 'people-centre' && activeCentreModule === 'notifications'}
       notificationCount={notificationsData?.data?.filter((item) => !item.isRead).length ?? 0}
-      footerStatus={systemHealth && (
-        <details className={`hb-system-status ${systemHealthy ? 'is-healthy' : 'has-issues'}`}>
-          <summary aria-label={`System status: ${systemHealthy ? 'all services operational' : 'service attention required'}`}>
+      footerStatus={(
+        <div
+          className={`hb-system-status ${healthStatusClass}`}
+          role="status"
+          aria-label={`Platform Health: ${healthStatus}`}
+          title={`Platform Health: ${healthStatus}`}
+        >
             <span className="hb-system-status-indicator" aria-hidden="true" />
             <span className="hb-system-status-summary">
-              <strong>Platform status</strong>
-              <small>{systemHealthy ? 'All services operational' : 'Service attention required'}</small>
+              <strong>Platform Health</strong>
+              <small>{healthStatus}</small>
             </span>
-          </summary>
-          <div className="hb-system-status-details">
-            {healthChecks.map((check) => (
-              <div key={check.label}>
-                <span>{check.label}</span>
-                <strong>{check.value}</strong>
-              </div>
-            ))}
-            <time dateTime={systemHealth.checkedAt}>Updated {formatHealthTimestamp(systemHealth.checkedAt)}</time>
-          </div>
-        </details>
+        </div>
       )}
       variant="admin"
     >
+      <Suspense fallback={<div role="status" className="hb-admin-panel space-y-4 rounded-xl border p-6"><span className="sr-only">Loading administration module.</span><div className="hb-skeleton h-5 w-1/4"/><div className="hb-skeleton h-24 w-full"/></div>}>
       {activeTab === 'overview' && (
         <AdminDashboardOverview
           data={dashboard}
@@ -139,26 +279,47 @@ export function AdminDashboard() {
           onRetry={() => void refetch()}
           onNavigate={navigateToTab}
           permissions={permissions}
+          activityRange={dashboardRange}
+          onApplyActivityRange={setDashboardRange}
         />
       )}
 
-      {activeTab === 'notifications' && <AdminNotificationsPanel />}
-      {activeTab === 'users' && <AdminUsersPanel />}
-      {activeTab === 'cases' && <AdminCasesPanel />}
-      {activeTab === 'stories' && <AdminStoriesPanel />}
-      {activeTab === 'campaigns' && <AdminCampaignsPanel />}
-      {activeTab === 'financials' && <AdminFinancialsPanel />}
-      {activeTab === 'bank-transfers' && <AdminBankTransfersPanel />}
-      {activeTab === 'outreach' && <AdminOutreachAndNewsPanel />}
-      {activeTab === 'content-studio' && <ContentStudioPanel />}
-      {activeTab === 'safeguarding' && <AdminSafeguardingAndSettingsPanel mode="safeguarding" />}
-      {activeTab === 'documents' && (
-        <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Loading Document Centre…</div>}>
+      {activeTab === 'publishing-centre' && <UnifiedPublishingCentre request={publishingRequest} />}
+      {activeCentreId && activeCentreModule && (
+        <AdminCentreNavigation
+          centreId={activeCentreId}
+          activeModuleId={activeCentreModule}
+          onSelect={(moduleId) => selectCentreModule(activeCentreId, moduleId)}
+          permissions={permissions}
+        />
+      )}
+      {activeCentreModule === 'notifications' && <AdminNotificationsPanel />}
+      {activeCentreModule === 'communications' && <AdminCommunicationCentre />}
+      {activeCentreModule === 'users' && <AdminUsersPanel />}
+      {activeCentreModule === 'community-comments' && <AdminCommentModerationPanel />}
+      {activeCentreModule === 'financials' && <AdminFinancialsPanel />}
+      {activeCentreModule === 'financial-reports' && <AdminFinancialReportsPanel />}
+      {activeCentreModule === 'contribution-verification' && <AdminContributionVerificationPanel />}
+      {activeCentreModule === 'bank-transfers' && <AdminBankTransfersPanel />}
+      {activeCentreModule === 'support-contributions' && <AdminContributionReviewPanel />}
+      {activeCentreModule === 'outreach' && <AdminOutreachAndNewsPanel />}
+      {activeCentreModule === 'safeguarding' && <AdminSafeguardingAndSettingsPanel mode="safeguarding" />}
+      {activeCentreModule === 'documents' && (
+        <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Loading Document Repository…</div>}>
           <AdminDocumentCentre />
         </Suspense>
       )}
-      {activeTab === 'audit' && <AdminAuditPanel />}
-      {activeTab === 'settings' && <AdminSafeguardingAndSettingsPanel mode="settings" />}
+      {activeCentreModule === 'audit' && <AdminAuditPanel />}
+      {activeCentreModule === 'settings' && <AdminSafeguardingAndSettingsPanel mode="settings" />}
+      {activeCentreModule === 'system-configuration' && <AdminSafeguardingAndSettingsPanel mode="configuration" />}
+      {activeCentreModule === 'security' && <MfaSettingsPanel />}
+      {activeCentreModule === 'service-status' && (
+        <section className="hb-admin-panel space-y-4 rounded-xl border p-5 sm:p-6" aria-labelledby="service-status-heading">
+          <div><p className="text-xs font-bold uppercase tracking-[.14em] text-[var(--hb-accent-strong)]">Governance, Operations & Institutional Oversight</p><h1 id="service-status-heading" className="mt-2 text-2xl font-semibold">Service Status</h1><p className="mt-1 text-sm text-[var(--hb-muted)]">Live availability checks for configured platform services.</p></div>
+          {systemHealth ? <><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{systemHealthChecks.map((check) => <div key={check.label} className="rounded-lg border border-[var(--hb-admin-border)] p-4"><p className="text-xs text-[var(--hb-muted)]">{check.label}</p><p className="mt-2 font-semibold capitalize">{check.value === 'available' || check.value === 'connected' ? 'Operational' : check.value === 'unavailable' || check.value === 'disconnected' ? 'Unavailable' : 'Unknown'}</p></div>)}</div><p className="text-xs text-[var(--hb-muted)]">Last checked {formatHealthTimestamp(systemHealth.checkedAt)}</p></> : <p role="status" className="text-sm text-[var(--hb-muted)]">{livenessPending ? 'Checking service availability…' : livenessError || readinessError ? 'One or more health checks could not be completed. Status is unknown.' : 'Detailed service checks are not available.'}</p>}
+        </section>
+      )}
+      </Suspense>
     </DashboardLayout>
   );
 }

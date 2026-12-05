@@ -88,7 +88,7 @@ export const systemSettings = mysqlTable('system_settings', {
 
 export const mediaFiles = mysqlTable('media_files', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
-  storageScope: varchar('storage_scope', { length: 24 }).notNull(),
+  storageScope: varchar('storage_scope', { length: 32 }).notNull(),
   safeFilename: varchar('safe_filename', { length: 255 }).notNull(),
   mimeType: varchar('mime_type', { length: 120 }).notNull(),
   sizeBytes: int('size_bytes').notNull(),

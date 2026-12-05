@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  BarChart3,
   BookOpen,
   ClipboardList,
+  DollarSign,
   FilePlus2,
   HandHeart,
   LayoutDashboard,
@@ -16,6 +18,8 @@ import { DashboardMetricCard } from '../../components/dashboard/DashboardMetricC
 import { apiRequest } from '../../services/api';
 import { MfaSettingsPanel } from '../../components/security/MfaSettingsPanel';
 import { CoordinatorBankTransfersPanel } from './CoordinatorBankTransfersPanel';
+import { CoordinatorExternalContributionsPanel } from './CoordinatorExternalContributionsPanel';
+import { CoordinatorCampaignImpactReports } from './CoordinatorCampaignImpactReports';
 import { ContentStudioPanel } from '../admin/ContentStudioPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -53,6 +57,8 @@ const NAV_ITEMS: DashboardNavItem[] = [
   { id: 'content', label: 'Content Submissions', icon: <BookOpen className="w-4 h-4" />, group: 'Submissions', permission: 'coordinator:content:submit' },
   { id: 'assistance', label: 'Assistance Requests', icon: <HandHeart className="w-4 h-4" />, group: 'Field work', permission: 'coordinator:assistance:submit' },
   { id: 'bank-transfers', label: 'Bank Transfer Evidence', icon: <Landmark className="w-4 h-4" />, group: 'Field work' },
+  { id: 'external-contributions', label: 'External Contributions', icon: <DollarSign className="w-4 h-4" />, group: 'Finance', permission: 'coordinator:contributions:submit' },
+  { id: 'campaign-impact', label: 'Campaign Impact Reports', icon: <BarChart3 className="w-4 h-4" />, group: 'Field work', permission: 'coordinator:campaigns:report' },
   { id: 'reports', label: 'Field Reports', icon: <MapPin className="w-4 h-4" />, group: 'Field work', permission: 'coordinator:reports:submit' },
   { id: 'submissions', label: 'My Submissions', icon: <ClipboardList className="w-4 h-4" />, group: 'Submissions', permission: 'coordinator:cases:read_own' },
   { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" />, group: 'Account', permission: 'coordinator:notifications:read' },
@@ -376,6 +382,8 @@ export function CoordinatorDashboard() {
       )}
 
       {activeTab === 'bank-transfers' && <CoordinatorBankTransfersPanel />}
+      {activeTab === 'external-contributions' && <CoordinatorExternalContributionsPanel />}
+      {activeTab === 'campaign-impact' && <CoordinatorCampaignImpactReports />}
 
       {activeTab === 'reports' && (
         <div className="space-y-6">

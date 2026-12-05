@@ -109,7 +109,8 @@ export function getDbDiagnostics() {
   };
 }
 
-export async function allocateDocumentSequence(prefix: string, year: number): Promise<number> {
+export async function allocateDocumentSequence(prefix: string, year: number, minimumNextNumber = 1): Promise<number> {
+  if (!Number.isSafeInteger(minimumNextNumber) || minimumNextNumber < 1) throw new Error('Document sequence floor must be a positive integer.');
   const timestamp = nowUtc();
 
   if (activeDialect === 'mysql') {
@@ -119,9 +120,9 @@ export async function allocateDocumentSequence(prefix: string, year: number): Pr
       await connection.beginTransaction();
       await connection.execute(
         `INSERT INTO document_sequences (reference_prefix, sequence_year, next_number, updated_at)
-         VALUES (?, ?, 1, ?)
-         ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at)`,
-        [prefix, year, timestamp],
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE next_number = GREATEST(next_number, VALUES(next_number)), updated_at = VALUES(updated_at)`,
+        [prefix, year, minimumNextNumber, timestamp],
       );
       const [rows] = await connection.execute<mysql.RowDataPacket[]>(
         `SELECT next_number FROM document_sequences
@@ -152,8 +153,12 @@ export async function allocateDocumentSequence(prefix: string, year: number): Pr
   try {
     sqliteInstance.prepare(
       `INSERT OR IGNORE INTO document_sequences (reference_prefix, sequence_year, next_number, updated_at)
-       VALUES (?, ?, 1, ?)`,
-    ).run(prefix, year, timestamp);
+       VALUES (?, ?, ?, ?)`,
+    ).run(prefix, year, minimumNextNumber, timestamp);
+    sqliteInstance.prepare(
+      `UPDATE document_sequences SET next_number = MAX(next_number, ?), updated_at = ?
+       WHERE reference_prefix = ? AND sequence_year = ?`,
+    ).run(minimumNextNumber, timestamp, prefix, year);
     const row = sqliteInstance.prepare(
       `SELECT next_number FROM document_sequences
        WHERE reference_prefix = ? AND sequence_year = ?`,
@@ -175,6 +180,16 @@ export async function allocateDocumentSequence(prefix: string, year: number): Pr
 
 export function nowUtc(): any {
   return activeDialect === 'mysql' ? new Date() : new Date().toISOString();
+}
+
+export function toDatabaseTimestamp(value: Date | string | null | undefined): ReturnType<typeof nowUtc> {
+  if (value == null) return value;
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) {
+    throw new Error('Database timestamp must be valid.');
+  }
+  // The shared Drizzle handle is typed as SQLite, while MySQL timestamp columns require Date values.
+  return activeDialect === 'mysql' ? date : value instanceof Date ? date.toISOString() : value;
 }
 
 export async function closeDb() {

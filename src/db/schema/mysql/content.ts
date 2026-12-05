@@ -7,6 +7,7 @@ import {
   timestamp,
   index,
   uniqueIndex,
+  int,
 } from 'drizzle-orm/mysql-core';
 import { users } from './identity';
 
@@ -14,6 +15,7 @@ export const cmsContent = mysqlTable(
   'cms_content',
   {
     id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    publicationReference: varchar('publication_reference', { length: 30 }),
     type: varchar('type', { length: 40 }).notNull(),
     slug: varchar('slug', { length: 180 }).notNull(),
     title: varchar('title', { length: 200 }).notNull(),
@@ -44,8 +46,21 @@ export const cmsContent = mysqlTable(
   },
   (table) => ({
     typeSlugUnique: uniqueIndex('ux_cms_content_type_slug').on(table.type, table.slug),
+    publicationReferenceUnique: uniqueIndex('ux_cms_content_publication_reference').on(table.publicationReference),
     typeStatusIdx: index('ix_cms_content_type_status').on(table.type, table.status),
     publishedIdx: index('ix_cms_content_published_at').on(table.publishedAt),
     authorIdx: index('ix_cms_content_author').on(table.authorId),
   }),
 );
+
+export const cmsContentVersions = mysqlTable('cms_content_versions', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  contentId: bigint('content_id', { mode: 'number', unsigned: true }).notNull().references(() => cmsContent.id),
+  versionNumber: int('version_number').notNull(),
+  snapshotJson: longtext('snapshot_json').notNull(),
+  changedBy: bigint('changed_by', { mode: 'number', unsigned: true }).references(() => users.id),
+  createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
+}, (table) => ({
+  contentVersionUnique: uniqueIndex('ux_cms_content_versions_content_version').on(table.contentId, table.versionNumber),
+  contentIdx: index('ix_cms_content_versions_content').on(table.contentId),
+}));

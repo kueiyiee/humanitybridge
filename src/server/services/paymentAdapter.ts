@@ -9,7 +9,7 @@ export interface PaymentProviderAdapter {
 class OfflineOnlyPaymentAdapter implements PaymentProviderAdapter {
   public readonly providerName = 'OFFLINE_ONLY';
   createPaymentIntent(_input: PaymentIntentInput): PaymentIntentResult {
-    throw new AppError(503, 'Online payment processing is disabled. HumanityBridge records external bank transfers after they are completed outside the platform.');
+    throw new AppError(503, 'Online payment processing is disabled. HumanityBridge SS records external bank transfers after they are completed outside the platform.');
   }
   verifyWebhookSignature(_rawPayload: string, _signature: string): boolean { return false; }
 }

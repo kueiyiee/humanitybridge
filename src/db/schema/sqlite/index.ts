@@ -346,9 +346,15 @@ export const storyConsents = sqliteTable('story_consents', {
   consentIdentity: integer('consent_identity', { mode: 'boolean' }).notNull().default(false),
   guardianConsentRecorded: integer('guardian_consent_recorded', { mode: 'boolean' }).notNull().default(false),
   consentReference: text('consent_reference'),
+  consentEvidenceMediaId: integer('consent_evidence_media_id'),
   consentVerifiedBy: integer('consent_verified_by').references(() => users.id),
   consentVerifiedAt: text('consent_verified_at'),
   consentExpiresAt: text('consent_expires_at'),
+  identityTextReviewed: integer('identity_text_reviewed', { mode: 'boolean' }).notNull().default(false),
+  identityMediaReviewed: integer('identity_media_reviewed', { mode: 'boolean' }).notNull().default(false),
+  identityDetailsReviewed: integer('identity_details_reviewed', { mode: 'boolean' }).notNull().default(false),
+  identityProtectionReviewedBy: integer('identity_protection_reviewed_by').references(() => users.id),
+  identityProtectionReviewedAt: text('identity_protection_reviewed_at'),
   withdrawnAt: text('withdrawn_at'),
   recordedAt: text('recorded_at').notNull(),
 });
@@ -447,12 +453,25 @@ export const campaigns = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     slug: text('slug').notNull(),
     title: text('title').notNull(),
+    category: text('category').notNull().default('Other'),
     summary: text('summary').notNull(),
     description: text('description').notNull(),
+    objectives: text('objectives'),
     targetAmount: real('target_amount').notNull(),
     raisedAmount: real('raised_amount').notNull().default(0),
     currency: text('currency').notNull().default('USD'),
     coverImageUrl: text('cover_image_url'),
+    coverMediaId: integer('cover_media_id').references(() => mediaFiles.id),
+    coverAltText: text('cover_alt_text'),
+    galleryJson: text('gallery_json'),
+    beneficiaryTarget: integer('beneficiary_target'),
+    expectedImpact: text('expected_impact'),
+    location: text('location'),
+    publicationAt: text('publication_at'),
+    publicationRequestedBy: integer('publication_requested_by').references(() => users.id),
+    timezone: text('timezone').notNull().default('Africa/Juba'),
+    reviewerId: integer('reviewer_id').references(() => users.id),
+    internalNotes: text('internal_notes'),
     status: text('status').notNull().default('DRAFT'),
     startDate: text('start_date').notNull(),
     endDate: text('end_date').notNull(),
@@ -466,6 +485,30 @@ export const campaigns = sqliteTable(
   (table) => ({
     slugUnique: uniqueIndex('ux_campaigns_slug').on(table.slug),
     statusIdx: index('ix_campaigns_status').on(table.status),
+  }),
+);
+
+export const campaignImpactReports = sqliteTable(
+  'campaign_impact_reports',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    campaignId: integer('campaign_id').notNull().references(() => campaigns.id),
+    coordinatorId: integer('coordinator_id').notNull().references(() => users.id),
+    actualBeneficiariesReached: integer('actual_beneficiaries_reached').notNull(),
+    fundsUtilized: real('funds_utilized').notNull(),
+    currency: text('currency').notNull(),
+    activitiesCompleted: text('activities_completed').notNull(),
+    outcomesAchieved: text('outcomes_achieved').notNull(),
+    evidenceMediaId: integer('evidence_media_id').references(() => mediaFiles.id),
+    status: text('status').notNull().default('PENDING_REVIEW'),
+    verificationNotes: text('verification_notes'),
+    verifiedBy: integer('verified_by').references(() => users.id),
+    submittedAt: text('submitted_at').notNull(),
+    verifiedAt: text('verified_at'),
+  },
+  (table) => ({
+    campaignIdx: index('ix_campaign_impact_reports_campaign').on(table.campaignId),
+    statusIdx: index('ix_campaign_impact_reports_status').on(table.status),
   }),
 );
 
@@ -540,6 +583,41 @@ export const donations = sqliteTable(
   (table) => ({
     refUnique: uniqueIndex('ux_donations_reference').on(table.donationReference),
     statusIdx: index('ix_donations_status').on(table.status),
+  }),
+);
+
+export const externalContributionRecords = sqliteTable(
+  'external_contribution_records',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    donationId: integer('donation_id')
+      .notNull()
+      .references(() => donations.id),
+    submittedBy: integer('submitted_by')
+      .notNull()
+      .references(() => users.id),
+    evidenceMediaId: integer('evidence_media_id')
+      .notNull()
+      .references(() => mediaFiles.id),
+    bankName: text('bank_name').notNull(),
+    bankReference: text('bank_reference').notNull(),
+    transferDate: text('transfer_date').notNull(),
+    notes: text('notes').notNull(),
+    status: text('status').notNull().default('PENDING_REVIEW'),
+    reviewedBy: integer('reviewed_by').references(() => users.id),
+    verificationNotes: text('verification_notes'),
+    receiptNumber: text('receipt_number'),
+    reviewedAt: text('reviewed_at'),
+    receiptIssuedAt: text('receipt_issued_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    donationUnique: uniqueIndex('ux_external_contribution_donation').on(table.donationId),
+    bankReferenceUnique: uniqueIndex('ux_external_contribution_bank_reference').on(table.bankName, table.bankReference),
+    receiptUnique: uniqueIndex('ux_external_contribution_receipt').on(table.receiptNumber),
+    statusIdx: index('ix_external_contribution_status').on(table.status),
+    submitterIdx: index('ix_external_contribution_submitter').on(table.submittedBy),
   }),
 );
 
@@ -646,6 +724,7 @@ export const fieldActivities = sqliteTable('field_activities', {
 
 export const volunteerApplications = sqliteTable('volunteer_applications', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  referenceCode: text('reference_code'),
   fullName: text('full_name').notNull(),
   email: text('email').notNull(),
   phone: text('phone').notNull(),
@@ -653,8 +732,24 @@ export const volunteerApplications = sqliteTable('volunteer_applications', {
   skills: text('skills').notNull(),
   availability: text('availability').notNull(),
   motivation: text('motivation').notNull(),
+  country: text('country'),
+  areasOfInterest: text('areas_of_interest'),
+  experience: text('experience'),
+  consent: integer('consent', { mode: 'boolean' }).default(false),
+  priority: text('priority').notNull().default('NORMAL'),
   status: text('status').notNull().default('PENDING'),
   reviewedBy: integer('reviewed_by').references(() => users.id),
+  assignedAdminId: integer('assigned_admin_id').references(() => users.id),
+  submissionKey: text('submission_key'),
+  receivedAt: text('received_at'),
+  readAt: text('read_at'),
+  assignedAt: text('assigned_at'),
+  reviewedAt: text('reviewed_at'),
+  respondedAt: text('responded_at'),
+  resolvedAt: text('resolved_at'),
+  closedAt: text('closed_at'),
+  archivedAt: text('archived_at'),
+  lastUpdatedAt: text('last_updated_at'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -671,13 +766,30 @@ export const volunteers = sqliteTable('volunteers', {
 
 export const partnershipEnquiries = sqliteTable('partnership_enquiries', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  referenceCode: text('reference_code'),
   organizationName: text('organization_name').notNull(),
   contactName: text('contact_name').notNull(),
   email: text('email').notNull(),
+  phone: text('phone'),
+  country: text('country'),
   organizationType: text('organization_type').notNull(),
   region: text('region').notNull(),
   proposalSummary: text('proposal_summary').notNull(),
+  partnershipCategory: text('partnership_category'),
+  expectedContribution: text('expected_contribution'),
+  priority: text('priority').notNull().default('NORMAL'),
   status: text('status').notNull().default('PENDING'),
+  assignedAdminId: integer('assigned_admin_id').references(() => users.id),
+  submissionKey: text('submission_key'),
+  receivedAt: text('received_at'),
+  readAt: text('read_at'),
+  assignedAt: text('assigned_at'),
+  reviewedAt: text('reviewed_at'),
+  respondedAt: text('responded_at'),
+  resolvedAt: text('resolved_at'),
+  closedAt: text('closed_at'),
+  archivedAt: text('archived_at'),
+  lastUpdatedAt: text('last_updated_at'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -754,6 +866,7 @@ export const cmsContent = sqliteTable(
   'cms_content',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
+    publicationReference: text('publication_reference'),
     type: text('type').notNull(),
     slug: text('slug').notNull(),
     title: text('title').notNull(),
@@ -782,19 +895,66 @@ export const cmsContent = sqliteTable(
   },
   (table) => ({
     typeSlugUnique: uniqueIndex('ux_cms_content_type_slug').on(table.type, table.slug),
+    publicationReferenceUnique: uniqueIndex('ux_cms_content_publication_reference').on(table.publicationReference),
     typeStatusIdx: index('ix_cms_content_type_status').on(table.type, table.status),
     publishedIdx: index('ix_cms_content_published_at').on(table.publishedAt),
     authorIdx: index('ix_cms_content_author').on(table.authorId),
   }),
 );
 
+export const cmsContentVersions = sqliteTable('cms_content_versions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  contentId: integer('content_id').notNull().references(() => cmsContent.id),
+  versionNumber: integer('version_number').notNull(),
+  snapshotJson: text('snapshot_json').notNull(),
+  changedBy: integer('changed_by').references(() => users.id),
+  createdAt: text('created_at').notNull(),
+}, (table) => ({
+  contentVersionUnique: uniqueIndex('ux_cms_content_versions_content_version').on(table.contentId, table.versionNumber),
+  contentIdx: index('ix_cms_content_versions_content').on(table.contentId),
+}));
+
 export const contactMessages = sqliteTable('contact_messages', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  referenceCode: text('reference_code'),
   name: text('name').notNull(),
   email: text('email').notNull(),
+  phone: text('phone'),
   subject: text('subject').notNull(),
   message: text('message').notNull(),
+  category: text('category').notNull().default('GENERAL_CONTACT'),
+  priority: text('priority').notNull().default('NORMAL'),
   status: text('status').notNull().default('NEW'),
+  assignedAdminId: integer('assigned_admin_id').references(() => users.id),
+  submissionKey: text('submission_key'),
+  receivedAt: text('received_at'),
+  readAt: text('read_at'),
+  assignedAt: text('assigned_at'),
+  reviewedAt: text('reviewed_at'),
+  respondedAt: text('responded_at'),
+  resolvedAt: text('resolved_at'),
+  closedAt: text('closed_at'),
+  archivedAt: text('archived_at'),
+  lastUpdatedAt: text('last_updated_at'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const communicationNotes = sqliteTable('communication_notes', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  recordType: text('record_type').notNull(),
+  recordId: integer('record_id').notNull(),
+  note: text('note').notNull(),
+  authorId: integer('author_id').references(() => users.id),
+  createdAt: text('created_at').notNull(),
+});
+
+export const communicationEvents = sqliteTable('communication_events', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  recordType: text('record_type').notNull(),
+  recordId: integer('record_id').notNull(),
+  eventType: text('event_type').notNull(),
+  actorId: integer('actor_id').references(() => users.id),
+  details: text('details'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -935,3 +1095,85 @@ export const backupRecords = sqliteTable('backup_records', {
   locationLabel: text('location_label').notNull(),
   recordedAt: text('recorded_at').notNull(),
 });
+
+export const supportContributions = sqliteTable(
+  'support_contributions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    referenceCode: text('reference_code').notNull(),
+    targetType: text('target_type').notNull().default('GENERAL'),
+    storyId: integer('story_id').references(() => stories.id),
+    caseId: integer('case_id').references(() => humanitarianCases.id),
+    campaignId: integer('campaign_id').references(() => campaigns.id),
+    contributionType: text('contribution_type').notNull(),
+    itemType: text('item_type'),
+    donorName: text('donor_name').notNull(),
+    donorEmail: text('donor_email').notNull(),
+    donorPhone: text('donor_phone'),
+    isAnonymous: integer('is_anonymous', { mode: 'boolean' }).notNull().default(false),
+    message: text('message'),
+    amount: real('amount'),
+    currency: text('currency'),
+    paymentMethod: text('payment_method'),
+    paymentProvider: text('payment_provider'),
+    paymentReference: text('payment_reference'),
+    paymentDate: text('payment_date'),
+    evidenceFilename: text('evidence_filename'),
+    evidenceMimeType: text('evidence_mime_type'),
+    evidenceSizeBytes: integer('evidence_size_bytes'),
+    itemDescription: text('item_description'),
+    quantity: text('quantity'),
+    estimatedValue: real('estimated_value'),
+    estimatedValueCurrency: text('estimated_value_currency'),
+    deliveryMethod: text('delivery_method'),
+    expectedDeliveryDate: text('expected_delivery_date'),
+    status: text('status').notNull().default('SUBMITTED'),
+    donationReference: text('donation_reference'),
+    submissionKey: text('submission_key'),
+    reviewedBy: integer('reviewed_by').references(() => users.id),
+    reviewNotes: text('review_notes'),
+    reviewedAt: text('reviewed_at'),
+    receivedAt: text('received_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    referenceUnique: uniqueIndex('ux_support_contributions_reference').on(table.referenceCode),
+    submissionKeyUnique: uniqueIndex('ux_support_contributions_submission_key').on(table.submissionKey),
+    donationReferenceUnique: uniqueIndex('ux_support_contributions_donation_reference').on(table.donationReference),
+    paymentReferenceUnique: uniqueIndex('ux_support_contributions_payment_reference').on(table.paymentProvider, table.paymentReference),
+    statusIdx: index('ix_support_contributions_status').on(table.status),
+    campaignIdx: index('ix_support_contributions_campaign').on(table.campaignId),
+    caseIdx: index('ix_support_contributions_case').on(table.caseId),
+    storyIdx: index('ix_support_contributions_story').on(table.storyId),
+  }),
+);
+
+export const communityComments = sqliteTable(
+  'community_comments',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    resourceType: text('resource_type').notNull(),
+    storyId: integer('story_id').references(() => stories.id),
+    caseId: integer('case_id').references(() => humanitarianCases.id),
+    campaignId: integer('campaign_id').references(() => campaigns.id),
+    authorName: text('author_name').notNull(),
+    authorEmail: text('author_email').notNull(),
+    isAnonymous: integer('is_anonymous', { mode: 'boolean' }).notNull().default(false),
+    commentBody: text('comment_body').notNull(),
+    status: text('status').notNull().default('PENDING'),
+    submissionKey: text('submission_key'),
+    moderationNotes: text('moderation_notes'),
+    moderatedBy: integer('moderated_by').references(() => users.id),
+    moderatedAt: text('moderated_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    submissionKeyUnique: uniqueIndex('ux_community_comments_submission_key').on(table.submissionKey),
+    statusIdx: index('ix_community_comments_status').on(table.status),
+    storyIdx: index('ix_community_comments_story').on(table.storyId),
+    caseIdx: index('ix_community_comments_case').on(table.caseId),
+    campaignIdx: index('ix_community_comments_campaign').on(table.campaignId),
+  }),
+);

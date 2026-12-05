@@ -80,9 +80,16 @@ export const storyConsents = mysqlTable('story_consents', {
   consentIdentity: boolean('consent_identity').notNull().default(false),
   guardianConsentRecorded: boolean('guardian_consent_recorded').notNull().default(false),
   consentReference: varchar('consent_reference', { length: 180 }),
+  consentEvidenceMediaId: bigint('consent_evidence_media_id', { mode: 'number', unsigned: true }),
   consentVerifiedBy: bigint('consent_verified_by', { mode: 'number', unsigned: true }).references(() => users.id),
   consentVerifiedAt: timestamp('consent_verified_at', { fsp: 3 }),
   consentExpiresAt: timestamp('consent_expires_at', { fsp: 3 }),
+  identityTextReviewed: boolean('identity_text_reviewed').notNull().default(false),
+  identityMediaReviewed: boolean('identity_media_reviewed').notNull().default(false),
+  identityDetailsReviewed: boolean('identity_details_reviewed').notNull().default(false),
+  identityProtectionReviewedBy: bigint('identity_protection_reviewed_by', { mode: 'number', unsigned: true })
+    .references(() => users.id),
+  identityProtectionReviewedAt: timestamp('identity_protection_reviewed_at', { fsp: 3 }),
   withdrawnAt: timestamp('withdrawn_at', { fsp: 3 }),
   recordedAt: timestamp('recorded_at', { fsp: 3 }).defaultNow().notNull(),
 });

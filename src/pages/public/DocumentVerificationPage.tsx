@@ -54,10 +54,10 @@ export function DocumentVerificationPage() {
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-300 bg-white/80 text-slate-700 shadow-sm dark:border-white/10 dark:bg-white/5 dark:text-slate-200">
             <ShieldCheck className="h-6 w-6" />
           </span>
-          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">HumanityBridge · Public service</p>
+          <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">HumanityBridge SS · Public service</p>
           <h1 className="mt-3 font-editorial text-3xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-4xl">Document verification</h1>
           <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-            Confirm the status of an officially issued HumanityBridge document using its unique reference.
+            Confirm the status of an officially issued HumanityBridge SS document using its unique reference.
           </p>
         </div>
 
@@ -155,7 +155,7 @@ export function DocumentVerificationPage() {
               </div>
               <p className="mt-4 flex items-start gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
                 <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                Checked against the live public registry{result.verifiedAt ? ` at ${displayDate(result.verifiedAt)}` : ''}. If you believe this result is incorrect, contact HumanityBridge through its official channels.
+                Checked against the live public registry{result.verifiedAt ? ` at ${displayDate(result.verifiedAt)}` : ''}. If you believe this result is incorrect, contact HumanityBridge SS through its official channels.
               </p>
             </div>
           )}

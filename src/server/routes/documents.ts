@@ -3,7 +3,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { and, desc, eq, like, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { allocateDocumentSequence, db, schema, nowUtc } from '../../db/index';
+import { allocateDocumentSequence, db, schema, nowUtc, toDatabaseTimestamp } from '../../db/index';
 import { requireAuth, requirePermission, type AuthenticatedRequest } from '../middleware/auth';
 import { AppError, asyncHandler } from '../middleware/errorHandler';
 import { env } from '../config/env';
@@ -368,7 +368,7 @@ async function createDraft(
       publicRecipientName: cleanNullable(input.publicRecipientName),
       createdBy: user.id,
       createdAt,
-      expiresAt: input.expiresAt ? new Date(input.expiresAt).toISOString() : null,
+      expiresAt: toDatabaseTimestamp(input.expiresAt ? new Date(input.expiresAt) : null),
     });
     const [record] = await tx.select({ id: schema.issuedDocuments.id })
       .from(schema.issuedDocuments)
@@ -929,8 +929,8 @@ adminDocumentRoutes.post(
       department: cleanNullable(input.department),
       authorisedTypeCodesJson: JSON.stringify(codes),
       isAuthorised: input.isAuthorised,
-      validFrom: input.validFrom ? new Date(input.validFrom).toISOString() : null,
-      validUntil: input.validUntil ? new Date(input.validUntil).toISOString() : null,
+      validFrom: toDatabaseTimestamp(input.validFrom ? new Date(input.validFrom) : null),
+      validUntil: toDatabaseTimestamp(input.validUntil ? new Date(input.validUntil) : null),
       createdBy: req.user!.id,
       updatedBy: req.user!.id,
       createdAt: timestamp,
@@ -972,8 +972,8 @@ adminDocumentRoutes.patch(
       authorisedTypeCodesJson: input.authorisedTypeCodes === undefined
         ? undefined
         : JSON.stringify([...new Set(input.authorisedTypeCodes)]),
-      validFrom: input.validFrom === undefined ? undefined : input.validFrom ? new Date(input.validFrom).toISOString() : null,
-      validUntil: input.validUntil === undefined ? undefined : input.validUntil ? new Date(input.validUntil).toISOString() : null,
+      validFrom: input.validFrom === undefined ? undefined : toDatabaseTimestamp(input.validFrom ? new Date(input.validFrom) : null),
+      validUntil: input.validUntil === undefined ? undefined : toDatabaseTimestamp(input.validUntil ? new Date(input.validUntil) : null),
       updatedBy: req.user!.id,
       updatedAt: nowUtc(),
     };

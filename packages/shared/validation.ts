@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { URGENCY_LEVELS } from './types';
+import { SUPPORTED_CAMPAIGN_CURRENCIES, URGENCY_LEVELS } from './types';
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address'),
@@ -61,16 +61,15 @@ export const createStorySchema = z.object({
   isFeatured: z.boolean().default(false),
   internalEditorialNotes: z.string().trim().max(4000).optional(),
   coverImageUrl: z.string().trim().optional(),
-  coverAltText: z.string().trim().max(255).optional(),
+  coverAltText: z.string().trim().min(10, 'Image descriptions must be meaningful (at least 10 characters)').max(255).optional(),
   anonymousPublication: z.boolean().default(false),
-  consentStory: z.boolean().refine((v) => v === true, {
-    message: 'Story publication consent must be recorded',
-  }),
+  consentStory: z.boolean().default(false),
   consentMedia: z.boolean().default(false),
   consentIdentity: z.boolean().default(false),
   isMinorSubject: z.boolean().default(false),
   guardianConsentRecorded: z.boolean().default(false),
-  consentReference: z.string().trim().max(180).optional(),
+  consentReference: z.string().trim().min(3).max(180).optional(),
+  consentEvidenceMediaId: z.coerce.number().int().positive().optional(),
   consentExpiresAt: z.string().trim().max(40).optional(),
   saveAsDraft: z.boolean().default(false),
 });
@@ -91,21 +90,49 @@ export const createFieldReportSchema = z.object({
   peopleReached: z.coerce.number().int().min(0).max(50000),
 });
 
-export const createCampaignSchema = z.object({
+const campaignFields = {
   title: z.string().trim().min(6, 'Campaign title is required').max(180),
+  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use a lowercase URL slug with hyphen-separated words').max(180).optional(),
+  category: z.string().trim().min(2).max(80),
   summary: z.string().trim().min(20, 'Campaign summary is required').max(500),
   description: z.string().trim().min(50, 'Detailed campaign description is required').max(10000),
-  targetAmount: z.coerce.number().positive('Funding target must be greater than zero'),
-  currency: z.string().trim().length(3).default('USD'),
-  coverImageUrl: z.string().trim().optional(),
+  objectives: z.string().trim().min(20, 'Describe the campaign objectives').max(5000),
+  targetAmount: z.coerce.number().positive('Funding target must be greater than zero').max(999999999999.99),
+  currency: z.enum(SUPPORTED_CAMPAIGN_CURRENCIES),
+  beneficiaryTarget: z.coerce.number().int().positive().max(10000000),
+  expectedImpact: z.string().trim().min(20).max(4000),
+  location: z.string().trim().min(2).max(180),
+  coverMediaId: z.coerce.number().int().positive().optional(),
+  coverAltText: z.string().trim().min(10).max(255).optional(),
+  gallery: z.array(z.object({
+    mediaId: z.coerce.number().int().positive(),
+    altText: z.string().trim().min(10).max(255),
+  })).max(12),
   startDate: z.string().trim().min(8),
   endDate: z.string().trim().min(8),
+  publicationAt: z.string().trim().min(8).optional(),
+  timezone: z.string().trim().min(1).max(64),
   linkedCaseIds: z.array(z.coerce.number().int().positive()).optional(),
   coordinatorId: z.coerce.number().int().positive().optional(),
+  reviewerId: z.coerce.number().int().positive().optional(),
   assignmentReason: z.string().trim().max(1500).optional(),
-}).superRefine((campaign, context) => {
+  internalNotes: z.string().trim().max(4000).optional(),
+};
+
+function validateCampaignDates(
+  campaign: {
+    startDate: string;
+    endDate: string;
+    publicationAt?: string;
+    timezone: string;
+    coordinatorId?: number;
+    assignmentReason?: string;
+  },
+  context: z.RefinementCtx,
+) {
   const start = Date.parse(campaign.startDate);
   const end = Date.parse(campaign.endDate);
+  const publication = campaign.publicationAt ? Date.parse(campaign.publicationAt) : undefined;
   if (!Number.isFinite(start)) {
     context.addIssue({ code: 'custom', path: ['startDate'], message: 'Enter a valid campaign start date' });
   }
@@ -114,9 +141,36 @@ export const createCampaignSchema = z.object({
   } else if (Number.isFinite(start) && end <= start) {
     context.addIssue({ code: 'custom', path: ['endDate'], message: 'End date must be after the start date' });
   }
+  if (campaign.publicationAt && !Number.isFinite(publication)) {
+    context.addIssue({ code: 'custom', path: ['publicationAt'], message: 'Enter a valid publication date' });
+  } else if (publication !== undefined && Number.isFinite(start) && publication < start) {
+    context.addIssue({ code: 'custom', path: ['publicationAt'], message: 'Publication date cannot be before the campaign start date' });
+  }
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: campaign.timezone }).format(new Date());
+  } catch {
+    context.addIssue({ code: 'custom', path: ['timezone'], message: 'Select a valid IANA time zone' });
+  }
   if (campaign.coordinatorId && (campaign.assignmentReason?.length || 0) < 8) {
     context.addIssue({ code: 'custom', path: ['assignmentReason'], message: 'Provide a reason for coordinator assignment' });
   }
+}
+
+const campaignFieldsSchema = z.object(campaignFields);
+export const createCampaignSchema = campaignFieldsSchema.extend({
+  currency: campaignFields.currency.default('USD'),
+  gallery: campaignFields.gallery.default([]),
+  timezone: campaignFields.timezone.default('Africa/Juba'),
+}).superRefine(validateCampaignDates);
+export const updateCampaignSchema = campaignFieldsSchema.partial();
+
+export const createCampaignImpactReportSchema = z.object({
+  actualBeneficiariesReached: z.coerce.number().int().min(0).max(10000000),
+  fundsUtilized: z.coerce.number().min(0).max(999999999999.99),
+  currency: z.enum(SUPPORTED_CAMPAIGN_CURRENCIES),
+  activitiesCompleted: z.string().trim().min(20).max(5000),
+  outcomesAchieved: z.string().trim().min(20).max(5000),
+  evidenceMediaId: z.coerce.number().int().positive().optional(),
 });
 
 export const createDonationSchema = z.object({
@@ -139,22 +193,140 @@ export const volunteerApplicationSchema = z.object({
   skills: z.string().trim().min(5).max(500),
   availability: z.string().trim().min(3).max(200),
   motivation: z.string().trim().min(20).max(2000),
+  country: z.string().trim().min(2).max(120).optional(),
+  areasOfInterest: z.string().trim().min(3).max(500).optional(),
+  experience: z.string().trim().max(2000).optional(),
+  consent: z.boolean().optional(),
 });
 
 export const partnershipEnquirySchema = z.object({
   organizationName: z.string().trim().min(2).max(160),
   contactName: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
+  phone: z.string().trim().min(5).max(40).optional(),
+  country: z.string().trim().min(2).max(120).optional(),
   organizationType: z.enum(['NGO', 'FOUNDATION', 'CORPORATE', 'INSTITUTION', 'COMMUNITY_GROUP']),
   region: z.string().trim().min(2).max(120),
   proposalSummary: z.string().trim().min(20).max(2500),
+  partnershipCategory: z.string().trim().max(120).optional(),
+  expectedContribution: z.string().trim().max(2000).optional(),
 });
 
 export const contactMessageSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
+  phone: z.string().trim().min(5).max(40).optional().or(z.literal('')),
   subject: z.string().trim().min(4).max(180),
   message: z.string().trim().min(15).max(3000),
+  category: z.enum([
+    'GENERAL_CONTACT',
+    'VOLUNTEER_APPLICATION',
+    'PARTNERSHIP_PROPOSAL',
+    'PROGRAMME_INQUIRY',
+    'SUPPORT_REQUEST',
+    'OTHER',
+  ]).optional(),
+});
+
+const publicSupportBaseSchema = z.object({
+  targetType: z.enum(['GENERAL', 'STORY', 'CASE', 'CAMPAIGN']),
+  targetIdentifier: z.string().trim().max(180).optional(),
+  donorName: z.string().trim().min(2).max(120),
+  donorEmail: z.string().trim().email().max(255),
+  donorPhone: z.string().trim().max(48).optional(),
+  isAnonymous: z.preprocess((value) => value === true || value === 'true', z.boolean()).default(false),
+  message: z.string().trim().max(1000).optional(),
+});
+
+const optionalPositiveAmount = z.preprocess(
+  (value) => value === '' || value === undefined ? undefined : value,
+  z.coerce.number().positive().max(999999999999.99).optional(),
+);
+
+const optionalDate = z.preprocess(
+  (value) => value === '' || value === undefined ? undefined : value,
+  z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }).optional(),
+);
+
+export const publicSupportContributionSchema = z.discriminatedUnion('contributionType', [
+  publicSupportBaseSchema.extend({
+    contributionType: z.literal('MONETARY'),
+    amount: z.coerce.number().positive().max(999999999999.99),
+    currency: z.string().trim().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase()),
+    paymentMethod: z.enum(['BANK_TRANSFER', 'MOBILE_MONEY', 'OTHER_EXTERNAL']),
+    paymentProvider: z.string().trim().min(2).max(120),
+    paymentReference: z.string().trim().min(4).max(120),
+    paymentDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+      const date = new Date(`${value}T00:00:00Z`);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    }),
+  }),
+  publicSupportBaseSchema.extend({
+    contributionType: z.literal('IN_KIND'),
+    itemType: z.enum([
+      'FOOD',
+      'CLOTHING',
+      'MEDICAL_SUPPLIES',
+      'EDUCATIONAL_MATERIALS',
+      'EQUIPMENT',
+      'PROFESSIONAL_SERVICES',
+      'OTHER',
+    ]),
+    itemDescription: z.string().trim().min(5).max(2000),
+    quantity: z.string().trim().min(1).max(80),
+    estimatedValue: optionalPositiveAmount,
+    estimatedValueCurrency: z.preprocess(
+      (value) => value === '' || value === undefined ? undefined : value,
+      z.string().trim().regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase()).optional(),
+    ),
+    deliveryMethod: z.string().trim().max(160).optional(),
+    expectedDeliveryDate: optionalDate,
+  }),
+]).superRefine((value, context) => {
+  if (value.targetType !== 'GENERAL' && !value.targetIdentifier) {
+    context.addIssue({
+      code: 'custom',
+      path: ['targetIdentifier'],
+      message: 'Select the published story, case, or campaign receiving this support.',
+    });
+  }
+});
+
+export const publicCommunityCommentSchema = z.object({
+  resourceType: z.enum(['STORY', 'CASE', 'CAMPAIGN']),
+  resourceIdentifier: z.string().trim().min(1).max(180),
+  authorName: z.string().trim().min(2).max(120),
+  authorEmail: z.string().trim().email().max(255),
+  isAnonymous: z.preprocess((value) => value === true || value === 'true', z.boolean()).default(false),
+  commentBody: z.string().trim().min(3).max(1200),
+});
+
+export const supportContributionReviewSchema = z.object({
+  decision: z.enum([
+    'UNDER_REVIEW',
+    'ADDITIONAL_INFO_REQUIRED',
+    'VERIFIED',
+    'REJECTED',
+    'DISPUTED',
+    'RECEIVED',
+  ]),
+  reviewNotes: z.string().trim().min(8).max(2000),
+});
+
+export const communityCommentModerationSchema = z.object({
+  decision: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'HIDDEN', 'REMOVED']),
+  moderationNotes: z.string().trim().max(1000).optional(),
+}).superRefine((value, context) => {
+  if (['REJECTED', 'REMOVED'].includes(value.decision) && (value.moderationNotes || '').length < 8) {
+    context.addIssue({
+      code: 'custom',
+      path: ['moderationNotes'],
+      message: 'Provide a moderation reason of at least eight characters.',
+    });
+  }
 });
 
 export const safeguardingReportSchema = z.object({

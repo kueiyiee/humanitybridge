@@ -224,11 +224,256 @@ async function runTests() {
     assert.equal(adminLoginRes.status, 200);
     adminJar.capture(adminLoginRes);
 
+    const cmsContentResponse = await fetch(`${baseUrl}/api/v1/admin/cms-content`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(cmsContentResponse.status, 200, 'Platform Administrators must reach the CMS content router');
+
     const editorHeaders = {
       'Content-Type': 'application/json',
       Cookie: adminJar.header(),
       'X-CSRF-Token': adminJar.getCsrf(),
     };
+    const contributionEvidenceForm = new FormData();
+    contributionEvidenceForm.append('file', new Blob([
+      Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x04]),
+    ], { type: 'image/png' }), 'acceptance-contribution-evidence.png');
+    contributionEvidenceForm.append('scope', 'PRIVATE_CASE_EVIDENCE');
+    const contributionEvidenceResponse = await fetch(`${baseUrl}/api/v1/media/upload`, {
+      method: 'POST',
+      headers: {
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: contributionEvidenceForm,
+    });
+    assert.equal(contributionEvidenceResponse.status, 201);
+    const contributionEvidence = (await contributionEvidenceResponse.json()) as { data: { id: number } };
+    const contributionBankReference = `INC-${Date.now()}`;
+    const externalContributionPayload = {
+      donorName: 'Acceptance Test Contributor',
+      donorEmail: 'contributor@example.org',
+      campaignId: null,
+      amount: 275.5,
+      currency: 'USD',
+      isAnonymous: true,
+      bankName: 'Acceptance Test Bank',
+      bankReference: contributionBankReference,
+      transferDate: new Date().toISOString().slice(0, 10),
+      notes: 'Externally received bank contribution submitted for independent review.',
+      evidenceMediaId: contributionEvidence.data.id,
+    };
+    const externalContributionResponse = await fetch(`${baseUrl}/api/v1/coordinator/external-contributions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: JSON.stringify(externalContributionPayload),
+    });
+    assert.equal(externalContributionResponse.status, 201);
+    const externalContribution = (await externalContributionResponse.json()) as {
+      data: { id: number; donationReference: string; status: string };
+    };
+    assert.equal(externalContribution.data.status, 'PENDING_REVIEW');
+    const duplicateContributionResponse = await fetch(`${baseUrl}/api/v1/coordinator/external-contributions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: JSON.stringify(externalContributionPayload),
+    });
+    assert.equal(duplicateContributionResponse.status, 409, 'Duplicate external bank references must be rejected');
+    const pendingDonationStatusResponse = await fetch(
+      `${baseUrl}/api/v1/donations/${externalContribution.data.donationReference}/status`,
+    );
+    assert.equal(pendingDonationStatusResponse.status, 200);
+    const pendingDonationStatus = (await pendingDonationStatusResponse.json()) as {
+      data: Record<string, unknown> & { status: string };
+    };
+    assert.equal(pendingDonationStatus.data.status, 'PENDING_REVIEW');
+    assert.equal(pendingDonationStatus.data.donorName, undefined, 'Public donation status must not reveal contributor identity');
+
+    const adminContributionQueueResponse = await fetch(`${baseUrl}/api/v1/admin/external-contributions`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(adminContributionQueueResponse.status, 200);
+    const adminContributionQueue = (await adminContributionQueueResponse.json()) as {
+      data: Array<{ id: number; donationReference: string; isAnonymous: boolean }>;
+    };
+    const pendingContribution = adminContributionQueue.data.find(
+      (item) => item.id === externalContribution.data.id,
+    );
+    assert.ok(pendingContribution, 'Submitted contribution must enter the independent admin review queue');
+    assert.equal(pendingContribution.isAnonymous, true);
+
+    const contributionReviewResponse = await fetch(
+      `${baseUrl}/api/v1/admin/external-contributions/${externalContribution.data.id}/review`,
+      {
+        method: 'PATCH',
+        headers: editorHeaders,
+        body: JSON.stringify({
+          decision: 'VERIFIED',
+          verificationNotes: 'Matched the contribution against the organisation bank statement.',
+        }),
+      },
+    );
+    assert.equal(contributionReviewResponse.status, 200);
+    const contributionReview = (await contributionReviewResponse.json()) as {
+      data: { status: string; receiptNumber: string };
+    };
+    assert.equal(contributionReview.data.status, 'VERIFIED');
+    assert.ok(contributionReview.data.receiptNumber);
+
+    const contributionReceiptResponse = await fetch(
+      `${baseUrl}/api/v1/coordinator/external-contributions/${externalContribution.data.id}/receipt`,
+      { headers: { Cookie: coordJar.header() } },
+    );
+    assert.equal(contributionReceiptResponse.status, 200);
+    const contributionReceipt = (await contributionReceiptResponse.json()) as {
+      data: { receiptNumber: string; donationReference: string; isAnonymous: boolean };
+    };
+    assert.equal(contributionReceipt.data.receiptNumber, contributionReview.data.receiptNumber);
+    assert.equal(contributionReceipt.data.donationReference, externalContribution.data.donationReference);
+    assert.equal(contributionReceipt.data.isAnonymous, true);
+    const adminContributionReceiptResponse = await fetch(
+      `${baseUrl}/api/v1/admin/external-contributions/${externalContribution.data.id}/receipt`,
+      { headers: { Cookie: adminJar.header() } },
+    );
+    assert.equal(adminContributionReceiptResponse.status, 200);
+
+    const confirmedDonationsResponse = await fetch(`${baseUrl}/api/v1/admin/donations`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(confirmedDonationsResponse.status, 200);
+    const confirmedDonations = (await confirmedDonationsResponse.json()) as {
+      data: { donations: Array<{ id: number; donationReference: string; status: string; receiptNumber: string | null }> };
+    };
+    const confirmedContribution = confirmedDonations.data.donations.find(
+      (item) => item.donationReference === externalContribution.data.donationReference,
+    );
+    assert.ok(confirmedContribution);
+    assert.equal(confirmedContribution.status, 'CONFIRMED');
+    assert.equal(confirmedContribution.receiptNumber, contributionReview.data.receiptNumber);
+    const externalContributionReconciliation = await fetch(
+      `${baseUrl}/api/v1/admin/donations/${confirmedContribution.id}/reconcile`,
+      {
+        method: 'POST',
+        headers: editorHeaders,
+        body: JSON.stringify({
+          externalLedgerRef: `LEDGER-${contributionBankReference}`,
+          reconciliationNote: 'Matched confirmed bank receipt against the finance ledger.',
+        }),
+      },
+    );
+    assert.equal(externalContributionReconciliation.status, 200);
+    const contributionReconciliationRows = await db.select().from(schema.financialReconciliations)
+      .where(eq(schema.financialReconciliations.donationId, confirmedContribution.id));
+    assert.equal(contributionReconciliationRows.length, 1, 'External contribution reconciliation must be auditable');
+
+    const rejectedContributionEvidenceForm = new FormData();
+    rejectedContributionEvidenceForm.append('file', new Blob([
+      Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x05]),
+    ], { type: 'image/png' }), 'acceptance-rejected-contribution-evidence.png');
+    rejectedContributionEvidenceForm.append('scope', 'PRIVATE_CASE_EVIDENCE');
+    const rejectedContributionEvidenceResponse = await fetch(`${baseUrl}/api/v1/media/upload`, {
+      method: 'POST',
+      headers: {
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: rejectedContributionEvidenceForm,
+    });
+    assert.equal(rejectedContributionEvidenceResponse.status, 201);
+    const rejectedContributionEvidence = (await rejectedContributionEvidenceResponse.json()) as { data: { id: number } };
+    const rejectedContributionResponse = await fetch(`${baseUrl}/api/v1/coordinator/external-contributions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: JSON.stringify({
+        ...externalContributionPayload,
+        amount: 40,
+        bankReference: `REJ-${Date.now()}`,
+        evidenceMediaId: rejectedContributionEvidence.data.id,
+      }),
+    });
+    assert.equal(rejectedContributionResponse.status, 201);
+    const rejectedContribution = (await rejectedContributionResponse.json()) as {
+      data: { id: number; donationReference: string };
+    };
+    const rejectContributionResponse = await fetch(
+      `${baseUrl}/api/v1/admin/external-contributions/${rejectedContribution.data.id}/review`,
+      {
+        method: 'PATCH',
+        headers: editorHeaders,
+        body: JSON.stringify({
+          decision: 'REJECTED',
+          verificationNotes: 'The submitted transfer evidence does not match the bank statement.',
+        }),
+      },
+    );
+    assert.equal(rejectContributionResponse.status, 200);
+    const rejectedDonationsResponse = await fetch(`${baseUrl}/api/v1/admin/donations`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    const rejectedDonations = (await rejectedDonationsResponse.json()) as {
+      data: { donations: Array<{ donationReference: string; status: string; receiptNumber: string | null }> };
+    };
+    const rejectedDonation = rejectedDonations.data.donations.find(
+      (item) => item.donationReference === rejectedContribution.data.donationReference,
+    );
+    assert.equal(rejectedDonation?.status, 'REJECTED');
+    assert.equal(rejectedDonation?.receiptNumber, null, 'Rejected contributions must never receive a receipt');
+    const rejectedCoordinatorReceipt = await fetch(
+      `${baseUrl}/api/v1/coordinator/external-contributions/${rejectedContribution.data.id}/receipt`,
+      { headers: { Cookie: coordJar.header() } },
+    );
+    assert.equal(rejectedCoordinatorReceipt.status, 404);
+
+    const cmsDraftResponse = await fetch(`${baseUrl}/api/v1/admin/cms-content`, {
+      method: 'POST',
+      headers: editorHeaders,
+      body: JSON.stringify({
+        type: 'ANNOUNCEMENT',
+        title: `Acceptance CMS announcement ${Date.now()}`,
+        summary: 'A CMS draft used to verify the publishing lifecycle.',
+        body: {
+          type: 'doc',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: 'This announcement is published through the review workflow.' }] }],
+        },
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      }),
+    });
+    assert.equal(cmsDraftResponse.status, 201);
+    const cmsDraft = (await cmsDraftResponse.json()) as { data: { id: number; slug: string; status: string } };
+    assert.equal(cmsDraft.data.status, 'DRAFT');
+    const unpublishedCmsList = await fetch(`${baseUrl}/api/v1/cms-content/ANNOUNCEMENT`);
+    const unpublishedCms = (await unpublishedCmsList.json()) as { data: Array<{ slug: string }> };
+    assert.ok(!unpublishedCms.data.some((item) => item.slug === cmsDraft.data.slug), 'CMS drafts must remain private');
+
+    const transitionCmsContent = (status: string, notes?: string) => fetch(
+      `${baseUrl}/api/v1/admin/cms-content/${cmsDraft.data.id}/status`,
+      {
+        method: 'PATCH',
+        headers: editorHeaders,
+        body: JSON.stringify({ status, notes }),
+      },
+    );
+    assert.equal((await transitionCmsContent('PENDING_REVIEW')).status, 200);
+    assert.equal((await transitionCmsContent('APPROVED', 'Editorial review completed.')).status, 200);
+    assert.equal((await transitionCmsContent('PUBLISHED', 'Approved for public release.')).status, 200);
+    const publishedCmsResponse = await fetch(`${baseUrl}/api/v1/cms-content/ANNOUNCEMENT/${cmsDraft.data.slug}`);
+    assert.equal(publishedCmsResponse.status, 200, 'Published CMS content must be publicly readable');
+    const publishedCms = (await publishedCmsResponse.json()) as { data: { status: string; body: { content: Array<unknown> } } };
+    assert.equal(publishedCms.data.status, 'PUBLISHED');
+    assert.equal(publishedCms.data.body.content.length, 1);
+
     const blankEditorDraftResponse = await fetch(`${baseUrl}/api/v1/admin/documents/editor/drafts`, {
       method: 'POST',
       headers: editorHeaders,
@@ -617,7 +862,8 @@ async function runTests() {
         }),
       });
       assert.equal(response.status, 201);
-      return { email, password: 'RoleTest#2026' };
+      const created = (await response.json()) as { data: { id: number } };
+      return { id: created.data.id, email, password: 'RoleTest#2026' };
     };
     const signInOperationalAccount = async (email: string, password: string) => {
       const jar = new CookieJar();
@@ -704,15 +950,27 @@ async function runTests() {
         systemHealth: unknown;
         metrics: {
           totalUsers: number;
+          pendingUserVerification: number;
           confirmedDonationsUsd: number;
+          confirmedDonationsByCurrency: Array<{ currency: string; count: number; total: number }>;
+          pendingContributionsVerification: number;
+          pendingSupportContributions: number;
           openSafeguardingAlerts: number;
+          pendingCommunityComments: number;
+          publishedStories: number;
         };
       };
     };
     assert.equal(auditorDashboard.data.systemHealth, null);
     assert.equal(auditorDashboard.data.metrics.totalUsers, 0);
+    assert.equal(auditorDashboard.data.metrics.pendingUserVerification, 0);
     assert.equal(auditorDashboard.data.metrics.confirmedDonationsUsd, 0);
+    assert.deepEqual(auditorDashboard.data.metrics.confirmedDonationsByCurrency, []);
+    assert.equal(auditorDashboard.data.metrics.pendingContributionsVerification, 0);
+    assert.equal(auditorDashboard.data.metrics.pendingSupportContributions, 0);
     assert.equal(auditorDashboard.data.metrics.openSafeguardingAlerts, 0);
+    assert.equal(auditorDashboard.data.metrics.pendingCommunityComments, 0);
+    assert.equal(auditorDashboard.data.metrics.publishedStories, 0);
 
     const adminUsersRes = await fetch(`${baseUrl}/api/v1/admin/users`, {
       headers: { Cookie: adminJar.header() },
@@ -731,6 +989,8 @@ async function runTests() {
       user.email === 'nyamal.gatluak@humanitybridge.org',
     );
     assert.ok(primaryCoordinator, 'Seed data should contain the primary coordinator');
+    const campaignReviewer = adminUsers.data.find((user) => user.role === 'PLATFORM_ADMIN' && user.status === 'ACTIVE');
+    assert.ok(campaignReviewer, 'An active platform administrator should be available as the independent campaign reviewer');
 
     const assignmentRes = await fetch(`${baseUrl}/api/v1/admin/cases/${createdCase.data.id}/assign-coordinator`, {
       method: 'PATCH',
@@ -817,28 +1077,33 @@ async function runTests() {
       assert.equal(response.status, 201);
       return (await response.json()) as { data: { publicUrl: string } };
     };
-    const featuredImage = await uploadAcceptanceImage('acceptance-featured.png', 1);
-    const galleryImage = await uploadAcceptanceImage('acceptance-gallery.png', 2);
-
-    const createdStoryResponse = await fetch(`${baseUrl}/api/v1/admin/stories`, {
+    const consentEvidenceForm = new FormData();
+    consentEvidenceForm.append('file', new Blob([
+      Buffer.from('%PDF-1.4\nAcceptance consent evidence\n%%EOF'),
+    ], { type: 'application/pdf' }), 'acceptance-consent-evidence.pdf');
+    consentEvidenceForm.append('scope', 'PRIVATE_STORY_CONSENT');
+    const consentEvidenceResponse = await fetch(`${baseUrl}/api/v1/media/upload`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
         Cookie: adminJar.header(),
         'X-CSRF-Token': adminJar.getCsrf(),
       },
-      body: JSON.stringify({
-        ...storyPayload,
-        saveAsDraft: true,
-        coverImageUrl: featuredImage.data.publicUrl,
-        coverAltText: 'A community gathering outdoors',
-        consentMedia: true,
-        media: [{
-          url: galleryImage.data.publicUrl,
-          altText: 'Community members meeting together',
-          caption: 'A local planning discussion.',
-        }],
-      }),
+      body: consentEvidenceForm,
+    });
+    assert.equal(consentEvidenceResponse.status, 201);
+    const consentEvidence = (await consentEvidenceResponse.json()) as { data: { id: number; storageScope: string } };
+    assert.equal(consentEvidence.data.storageScope, 'PRIVATE_STORY_CONSENT');
+    const featuredImage = await uploadAcceptanceImage('acceptance-featured.png', 1);
+    const galleryImage = await uploadAcceptanceImage('acceptance-gallery.png', 2);
+
+    const createdStoryResponse = await fetch(`${baseUrl}/api/v1/coordinator/stories`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: coordJar.header(),
+        'X-CSRF-Token': coordJar.getCsrf(),
+      },
+      body: JSON.stringify({ ...storyPayload, saveAsDraft: true }),
     });
     assert.equal(createdStoryResponse.status, 201);
     const createdStory = (await createdStoryResponse.json()) as { data: { id: number; slug: string; status: string } };
@@ -860,6 +1125,8 @@ async function runTests() {
           ...storyPayload,
           body,
           saveAsDraft,
+          consentReference: 'ACCEPTANCE-CONSENT-2026-001',
+          consentEvidenceMediaId: consentEvidence.data.id,
           coverImageUrl: featuredImage.data.publicUrl,
           coverAltText: 'A community gathering outdoors',
           consentMedia: true,
@@ -871,26 +1138,69 @@ async function runTests() {
         }),
       },
     );
+    const reviewStory = async (decision: string, editorialNotes: string, scheduledFor?: string) => fetch(
+      `${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/review`,
+      {
+        method: 'PATCH',
+        headers: editorHeaders,
+        body: JSON.stringify({ decision, editorialNotes, ...(scheduledFor ? { scheduledFor } : {}) }),
+      },
+    );
+    const incompleteDraftSubmission = await reviewStory('SUBMITTED', 'Submit this draft before recording required consent.');
+    assert.equal(incompleteDraftSubmission.status, 400, 'Direct status transitions must not bypass submission consent requirements');
     const submittedStoryResponse = await editStory(false);
     assert.equal(submittedStoryResponse.status, 200);
     const savedVersions = await db.select().from(schema.storyVersions)
       .where(eq(schema.storyVersions.storyId, createdStory.data.id));
     assert.equal(savedVersions.length, 1, 'Story edits must retain the previous content version');
-
-    const reviewStory = async (decision: string, editorialNotes: string) => fetch(
-      `${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/review`,
-      {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: adminJar.header(),
-          'X-CSRF-Token': adminJar.getCsrf(),
-        },
-        body: JSON.stringify({ decision, editorialNotes }),
-      },
+    const pendingStoryQueue = await fetch(
+      `${baseUrl}/api/v1/admin/stories?page=1&pageSize=5&search=${encodeURIComponent(storyPayload.title)}&status=PENDING&consentReviewRequired=true`,
+      { headers: { Cookie: adminJar.header() } },
     );
+    assert.equal(pendingStoryQueue.status, 200);
+    const pendingStoryQueueJson = (await pendingStoryQueue.json()) as {
+      data: Array<{ id: number }>;
+      meta: { stats: { consentReviewRequired: number }; pagination: { total: number; pageSize: number } };
+    };
+    assert.ok(pendingStoryQueueJson.data.some((story) => story.id === createdStory.data.id));
+    assert.ok(pendingStoryQueueJson.meta.stats.consentReviewRequired > 0);
+    assert.equal(pendingStoryQueueJson.meta.pagination.pageSize, 5);
     assert.equal((await reviewStory('UNDER_REVIEW', 'Editorial review has begun for this story.')).status, 200);
     assert.equal((await reviewStory('APPROVED', 'Story approved after safeguarding review.')).status, 200);
+    const scheduledFor = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const blockedSchedule = await reviewStory('SCHEDULED', 'Scheduling must wait for independent safeguards.', scheduledFor);
+    assert.equal(blockedSchedule.status, 409, 'Scheduling must be blocked until consent and identity checks pass');
+    const blockedUntilSafeguards = await reviewStory('PUBLISHED', 'Publication must remain blocked until safeguarding checks pass.');
+    assert.equal(blockedUntilSafeguards.status, 409, 'Consent and identity reviews must independently gate publication');
+
+    const consentVerification = await fetch(`${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/consent/verify`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({ verificationNotes: 'Private evidence inspected and verified against the consent reference.' }),
+    });
+    assert.equal(consentVerification.status, 200);
+    const identityProtectionReview = await fetch(`${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/identity-protection/review`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({
+        checks: { text: true, media: true, identifyingDetails: true },
+        reviewNotes: 'Text, images and identifying details were reviewed for identity protection.',
+      }),
+    });
+    assert.equal(identityProtectionReview.status, 200);
+    const clearedConsentQueue = await fetch(
+      `${baseUrl}/api/v1/admin/stories?page=1&pageSize=5&search=${encodeURIComponent(storyPayload.title)}&consentReviewRequired=true`,
+      { headers: { Cookie: adminJar.header() } },
+    );
+    assert.equal(clearedConsentQueue.status, 200);
+    const clearedConsentQueueJson = (await clearedConsentQueue.json()) as { data: Array<{ id: number }> };
+    assert.ok(!clearedConsentQueueJson.data.some((story) => story.id === createdStory.data.id));
+    const privateEvidenceAccess = await fetch(`${baseUrl}/api/v1/media/private/${consentEvidence.data.id}/signed-url`, {
+      headers: { Cookie: coordJar.header() },
+    });
+    assert.equal(privateEvidenceAccess.status, 403, 'Consent evidence must remain restricted to safeguarding reviewers');
+
+    assert.equal((await reviewStory('SCHEDULED', 'Schedule the fully cleared story for publication.', scheduledFor)).status, 200);
     assert.equal((await reviewStory('PUBLISHED', 'Approved for public publication.')).status, 200);
     publicStoryList = await fetch(`${baseUrl}/api/v1/stories`);
     publicStoryListJson = (await publicStoryList.json()) as { data: Array<{ slug: string }> };
@@ -904,6 +1214,7 @@ async function runTests() {
     assert.equal(publicStoryJson.data.coverAltText, 'A community gathering outdoors');
     assert.equal(publicStoryJson.data.media[0]?.url, galleryImage.data.publicUrl);
     assert.equal(publicStoryJson.data.media[0]?.caption, 'A local planning discussion.');
+    assert.equal('consentEvidenceMediaId' in publicStoryJson.data, false, 'Private consent evidence identifiers must never be exposed publicly');
     const publicImageResponse = await fetch(`${baseUrl}${galleryImage.data.publicUrl}`);
     assert.equal(publicImageResponse.status, 200);
     assert.equal(publicImageResponse.headers.get('content-type'), 'image/png');
@@ -918,10 +1229,31 @@ async function runTests() {
 
     assert.equal((await reviewStory('UNDER_REVIEW', 'Updated story review is underway.')).status, 200);
     assert.equal((await reviewStory('APPROVED', 'Updated story approved for publishing.')).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/consent/verify`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({ verificationNotes: 'Updated version evidence rechecked against the active consent reference.' }),
+    })).status, 200, 'Consent must be reverified after story content changes');
+    assert.equal((await fetch(`${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/identity-protection/review`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({
+        checks: { text: true, media: true, identifyingDetails: true },
+        reviewNotes: 'Updated version text, images and identifying details were re-reviewed.',
+      }),
+    })).status, 200, 'Identity protection must be re-reviewed after story content changes');
     assert.equal((await reviewStory('PUBLISHED', 'Updated story approved for release.')).status, 200);
     assert.equal((await reviewStory('UNPUBLISHED', 'Removing this story from public discovery.')).status, 200);
     const unpublishedDetail = await fetch(`${baseUrl}/api/v1/stories/${createdStory.data.slug}`);
     assert.equal(unpublishedDetail.status, 404, 'Unpublished stories must disappear from the public endpoint immediately');
+    const withdrawnConsent = await fetch(`${baseUrl}/api/v1/admin/stories/${createdStory.data.id}/consent/withdraw`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({ reason: 'Beneficiary requested immediate consent withdrawal.' }),
+    });
+    assert.equal(withdrawnConsent.status, 200);
+    const withdrawnStoryDetail = await fetch(`${baseUrl}/api/v1/stories/${createdStory.data.slug}`);
+    assert.equal(withdrawnStoryDetail.status, 404, 'Withdrawing consent must immediately remove stories from public visibility');
 
     const adminDashboardRes = await fetch(`${baseUrl}/api/v1/admin/dashboard`, {
       headers: { Cookie: adminJar.header() },
@@ -929,7 +1261,11 @@ async function runTests() {
     assert.equal(adminDashboardRes.status, 200);
     const adminDashboardJson = (await adminDashboardRes.json()) as {
       data: {
-        metrics: Record<string, unknown>;
+        metrics: Record<string, unknown> & {
+          confirmedDonationsByCurrency: Array<{ currency: string; count: number; total: number }>;
+        };
+        activityRange: { from: string; to: string };
+        monthlyActivity: Array<{ month: string; verifiedContributions: number; confirmedDistributions: number; publishedStories: number }>;
         systemHealth: {
           api: string;
           status: string;
@@ -945,12 +1281,18 @@ async function runTests() {
       'activeUsers',
       'inactiveUsers',
       'administratorUsers',
+      'pendingUserVerification',
       'failedLoginAttempts24h',
       'activeCoordinators',
       'verifiedCases',
       'pendingCases',
       'storiesAwaitingModeration',
       'pendingBankTransfers',
+      'pendingContributionsVerification',
+      'pendingSupportContributions',
+      'confirmedDistributionCount',
+      'pendingCommunityComments',
+      'publishedStories',
       'openSafeguardingAlerts',
     ]) {
       assert.equal(typeof adminDashboardJson.data.metrics[metric], 'number', `${metric} should be database-backed`);
@@ -960,6 +1302,22 @@ async function runTests() {
     assert.equal(adminDashboardJson.data.systemHealth.databaseStatus, 'connected');
     assert.ok(['available', 'unavailable'].includes(adminDashboardJson.data.systemHealth.privateStorageStatus));
     assert.ok(['available', 'unavailable'].includes(adminDashboardJson.data.systemHealth.publicMediaStatus));
+    assert.match(adminDashboardJson.data.activityRange.from, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(adminDashboardJson.data.activityRange.to, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(Array.isArray(adminDashboardJson.data.monthlyActivity));
+    assert.ok(adminDashboardJson.data.monthlyActivity.every((month) =>
+      /^\d{4}-\d{2}$/.test(month.month) &&
+      Number.isFinite(month.verifiedContributions) &&
+      Number.isFinite(month.confirmedDistributions) &&
+      Number.isFinite(month.publishedStories),
+    ), 'dashboard history must contain database counts grouped by month');
+    assert.ok(adminDashboardJson.data.metrics.confirmedDonationsByCurrency.every((row) =>
+      /^[A-Z]{3}$/.test(row.currency) && Number.isFinite(row.count) && Number.isFinite(row.total),
+    ), 'confirmed contribution totals must retain their recorded currencies');
+    const invalidDashboardRange = await fetch(`${baseUrl}/api/v1/admin/dashboard?from=2026-12-10&to=2026-12-01`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(invalidDashboardRange.status, 400, 'dashboard date filters must reject inverted ranges');
     for (const entry of adminDashboardJson.data.recentAudit) {
       assert.equal(entry.detailsJson, undefined, 'Dashboard audit feed must not include full action details');
       assert.equal(entry.ipAddress, undefined, 'Dashboard audit feed must not include IP addresses');
@@ -997,28 +1355,139 @@ async function runTests() {
       body: JSON.stringify({ decision: 'VERIFIED', notes: 'Verified in acceptance test', publishPublicly: true }),
     });
     assert.equal(verifyRes.status, 200);
+
+    const transferCoordinatorJar = await signInOperationalAccount(
+      alternateCoordinator.email,
+      'Coordinator#2026',
+    );
+    const transferEvidenceForm = new FormData();
+    transferEvidenceForm.append('file', new Blob([
+      Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x03]),
+    ], { type: 'image/png' }), 'acceptance-transfer-evidence.png');
+    transferEvidenceForm.append('scope', 'PRIVATE_CASE_EVIDENCE');
+    const transferEvidenceResponse = await fetch(`${baseUrl}/api/v1/media/upload`, {
+      method: 'POST',
+      headers: {
+        Cookie: transferCoordinatorJar.header(),
+        'X-CSRF-Token': transferCoordinatorJar.getCsrf(),
+      },
+      body: transferEvidenceForm,
+    });
+    assert.equal(transferEvidenceResponse.status, 201);
+    const transferEvidence = (await transferEvidenceResponse.json()) as { data: { id: number } };
+
+    const transferBankReference = `AT-${Date.now()}`;
+    const transferSubmissionResponse = await fetch(`${baseUrl}/api/v1/coordinator/bank-transfers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: transferCoordinatorJar.header(),
+        'X-CSRF-Token': transferCoordinatorJar.getCsrf(),
+      },
+      body: JSON.stringify({
+        caseId: createdCase.data.id,
+        bankName: 'Acceptance Test Bank',
+        bankReference: transferBankReference,
+        amount: 125,
+        currency: 'USD',
+        transferDate: new Date().toISOString().slice(0, 10),
+        recipientAccountLast4: '1234',
+        purpose: 'Approved household water assistance',
+        notes: 'Transfer confirmation attached for independent review.',
+        evidenceMediaId: transferEvidence.data.id,
+      }),
+    });
+    assert.equal(transferSubmissionResponse.status, 201, await transferSubmissionResponse.clone().text());
+
+    const adminTransferQueueResponse = await fetch(`${baseUrl}/api/v1/admin/bank-transfers`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(adminTransferQueueResponse.status, 200);
+    const adminTransferQueue = (await adminTransferQueueResponse.json()) as {
+      data: Array<{ id: number; bankReference: string; status: string }>;
+    };
+    const submittedTransfer = adminTransferQueue.data.find((item) => item.bankReference === transferBankReference);
+    assert.ok(submittedTransfer, 'Submitted bank transfer must appear in the independent review queue');
+
+    const transferReviewResponse = await fetch(`${baseUrl}/api/v1/admin/bank-transfers/${submittedTransfer.id}/review`, {
+      method: 'PATCH',
+      headers: editorHeaders,
+      body: JSON.stringify({
+        decision: 'VERIFIED',
+        verificationNotes: 'Matched the submitted evidence against the bank statement.',
+      }),
+    });
+    assert.equal(transferReviewResponse.status, 200);
+    const transferReview = (await transferReviewResponse.json()) as {
+      data: { status: string; receiptNumber: string };
+    };
+    assert.equal(transferReview.data.status, 'VERIFIED');
+    assert.ok(transferReview.data.receiptNumber);
+
+    const coordinatorReceiptResponse = await fetch(
+      `${baseUrl}/api/v1/coordinator/bank-transfers/${submittedTransfer.id}/receipt`,
+      { headers: { Cookie: transferCoordinatorJar.header() } },
+    );
+    assert.equal(coordinatorReceiptResponse.status, 200);
+    const adminReceiptResponse = await fetch(
+      `${baseUrl}/api/v1/admin/bank-transfers/${submittedTransfer.id}/receipt`,
+      { headers: { Cookie: adminJar.header() } },
+    );
+    assert.equal(adminReceiptResponse.status, 200);
+    const adminReceipt = (await adminReceiptResponse.json()) as {
+      data: { receiptNumber: string; caseReference: string };
+    };
+    assert.equal(adminReceipt.data.receiptNumber, transferReview.data.receiptNumber);
+
+    const financeLedgerResponse = await fetch(`${baseUrl}/api/v1/admin/donations`, {
+      headers: { Cookie: adminJar.header() },
+    });
+    assert.equal(financeLedgerResponse.status, 200);
+    const financeLedger = (await financeLedgerResponse.json()) as {
+      data: { distributions: Array<{ caseReference: string; amountUsd: number | string }> };
+    };
+    assert.ok(
+      financeLedger.data.distributions.some((item) =>
+        item.caseReference === adminReceipt.data.caseReference && Number(item.amountUsd) === 125),
+      'Verified USD transfers must be recorded in the finance distributions ledger',
+    );
+
     const refreshedImpactRes = await fetch(`${baseUrl}/api/v1/public/impact/summary?period=12m`);
     assert.equal(refreshedImpactRes.status, 200);
     const refreshedImpact = (await refreshedImpactRes.json()) as { data: { verifiedPublicCases: number; reportedPeopleAcrossCases: number } };
     assert.equal(refreshedImpact.data.verifiedPublicCases, 4, 'Publishing a verified case invalidates the cached public report');
     assert.equal(refreshedImpact.data.reportedPeopleAcrossCases, 3180);
 
+    const campaignManagerCredentials = await createOperationalAccount('OPERATIONS_ADMINISTRATOR', 'Global Operations Hub');
+    const campaignManagerJar = await signInOperationalAccount(
+      campaignManagerCredentials.email,
+      campaignManagerCredentials.password,
+    );
+    const campaignManagerId = campaignManagerCredentials.id;
     const campaignCreateRes = await fetch(`${baseUrl}/api/v1/admin/campaigns`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Cookie: adminJar.header(),
-        'X-CSRF-Token': adminJar.getCsrf(),
+        Cookie: campaignManagerJar.header(),
+        'X-CSRF-Token': campaignManagerJar.getCsrf(),
       },
       body: JSON.stringify({
         title: `Acceptance Campaign ${Date.now()}`,
+        slug: `acceptance-campaign-${Date.now()}`,
+        category: 'Emergency Response',
         summary: 'A real campaign created by the isolated acceptance test.',
         description: 'This campaign verifies transactional creation and the administrative publication workflow.',
+        objectives: 'Provide documented emergency support to households affected by displacement.',
         targetAmount: 1250,
-        startDate: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        currency: 'USD',
+        beneficiaryTarget: 50,
+        expectedImpact: 'Improve access to essential supplies and reduce immediate protection risks.',
+        location: 'Acceptance Test Region',
+        startDate: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
         endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
         coordinatorId: alternateCoordinator.id,
         assignmentReason: 'Test assignment for campaign field operations.',
+        reviewerId: campaignReviewer.id,
       }),
     });
     assert.equal(campaignCreateRes.status, 201);
@@ -1047,28 +1516,157 @@ async function runTests() {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
-        Cookie: adminJar.header(),
-        'X-CSRF-Token': adminJar.getCsrf(),
+        Cookie: campaignManagerJar.header(),
+        'X-CSRF-Token': campaignManagerJar.getCsrf(),
       },
       body: JSON.stringify({ status: 'ACTIVE' }),
     });
     assert.equal(prematureCampaignActivation.status, 409);
 
     for (const status of ['PENDING_APPROVAL', 'APPROVED', 'ACTIVE']) {
+      const actorJar = status === 'APPROVED' ? adminJar : campaignManagerJar;
       const transition = await fetch(`${baseUrl}/api/v1/admin/campaigns/${campaignCreated.data.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: actorJar.header(),
+          'X-CSRF-Token': actorJar.getCsrf(),
+        },
+        body: JSON.stringify({ status, notes: `Acceptance test decision for ${status}` }),
+      });
+      assert.equal(transition.status, 200, `Campaign transition to ${status} should succeed: ${await transition.clone().text()}`);
+    }
+    const [publication] = await db.select().from(schema.campaignPublications)
+      .where(eq(schema.campaignPublications.campaignId, campaignCreated.data.id));
+    assert.ok(publication, 'Publishing an approved campaign must create a publication record');
+    assert.equal(publication.publishedBy, campaignManagerId, 'Publication accountability must identify the authorized publisher');
+
+    const mismatchedImpactCurrencyResponse = await fetch(
+      `${baseUrl}/api/v1/coordinator/campaigns/${campaignCreated.data.id}/impact-reports`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: coordJar.header(),
+          'X-CSRF-Token': coordJar.getCsrf(),
+        },
+        body: JSON.stringify({
+          actualBeneficiariesReached: 42,
+          fundsUtilized: 250,
+          currency: 'ETB',
+          activitiesCompleted: 'Distributed essential water and hygiene supplies to households in the assigned region.',
+          outcomesAchieved: 'Participating households report improved access to safe water and essential hygiene supplies.',
+        }),
+      },
+    );
+    assert.equal(mismatchedImpactCurrencyResponse.status, 400, 'Impact reporting must not mix a currency with the campaign');
+
+    const campaignImpactReportResponse = await fetch(
+      `${baseUrl}/api/v1/coordinator/campaigns/${campaignCreated.data.id}/impact-reports`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: coordJar.header(),
+          'X-CSRF-Token': coordJar.getCsrf(),
+        },
+        body: JSON.stringify({
+          actualBeneficiariesReached: 42,
+          fundsUtilized: 250,
+          currency: 'USD',
+          activitiesCompleted: 'Distributed essential water and hygiene supplies to households in the assigned region.',
+          outcomesAchieved: 'Participating households report improved access to safe water and essential hygiene supplies.',
+        }),
+      },
+    );
+    assert.equal(campaignImpactReportResponse.status, 201);
+    const campaignImpactReport = (await campaignImpactReportResponse.json()) as {
+      data: { id: number; status: string };
+    };
+    assert.equal(campaignImpactReport.data.status, 'PENDING_REVIEW');
+    const campaignImpactReviewResponse = await fetch(
+      `${baseUrl}/api/v1/admin/campaigns/${campaignCreated.data.id}/impact-reports/${campaignImpactReport.data.id}`,
+      {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Cookie: adminJar.header(),
           'X-CSRF-Token': adminJar.getCsrf(),
         },
-        body: JSON.stringify({ status, notes: `Acceptance test decision for ${status}` }),
+        body: JSON.stringify({
+          decision: 'VERIFIED',
+          notes: 'Activities and aggregate outcomes reviewed against submitted evidence.',
+        }),
+      },
+    );
+    assert.equal(campaignImpactReviewResponse.status, 200);
+    const [verifiedCampaignImpact] = await db.select().from(schema.campaignImpactReports)
+      .where(eq(schema.campaignImpactReports.id, campaignImpactReport.data.id));
+    assert.equal(verifiedCampaignImpact.status, 'VERIFIED');
+    assert.equal(verifiedCampaignImpact.verifiedBy, campaignReviewer.id);
+
+    const scheduledStart = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const scheduledCampaignResponse = await fetch(`${baseUrl}/api/v1/admin/campaigns`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: campaignManagerJar.header(),
+        'X-CSRF-Token': campaignManagerJar.getCsrf(),
+      },
+      body: JSON.stringify({
+        title: `Acceptance Scheduled Campaign ${Date.now()}`,
+        slug: `acceptance-scheduled-campaign-${Date.now()}`,
+        category: 'Emergency Response',
+        summary: 'A scheduled campaign verifies delayed publication behavior.',
+        description: 'This scheduled campaign verifies that publication is withheld until its configured start time.',
+        objectives: 'Prepare and coordinate an emergency response for households in the test region.',
+        targetAmount: 800,
+        currency: 'USD',
+        beneficiaryTarget: 30,
+        expectedImpact: 'Improve timely access to essential emergency response supplies.',
+        location: 'Acceptance Test Region',
+        startDate: scheduledStart.toISOString(),
+        endDate: new Date(scheduledStart.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        coordinatorId: primaryCoordinator.id,
+        assignmentReason: 'Scheduled campaign field coordination assignment.',
+        reviewerId: campaignReviewer.id,
+      }),
+    });
+    assert.equal(scheduledCampaignResponse.status, 201);
+    const scheduledCampaign = (await scheduledCampaignResponse.json()) as { data: { id: number } };
+    for (const [status, actorJar] of [
+      ['PENDING_APPROVAL', campaignManagerJar],
+      ['APPROVED', adminJar],
+      ['ACTIVE', campaignManagerJar],
+    ] as const) {
+      const transition = await fetch(`${baseUrl}/api/v1/admin/campaigns/${scheduledCampaign.data.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: actorJar.header(),
+          'X-CSRF-Token': actorJar.getCsrf(),
+        },
+        body: JSON.stringify({ status }),
       });
-      assert.equal(transition.status, 200, `Campaign transition to ${status} should succeed`);
+      assert.equal(transition.status, 200, `Scheduled campaign transition to ${status} should succeed: ${await transition.clone().text()}`);
     }
-    const [publication] = await db.select().from(schema.campaignPublications)
-      .where(eq(schema.campaignPublications.campaignId, campaignCreated.data.id));
-    assert.ok(publication, 'Publishing an approved campaign must create a publication record');
+    const [persistedScheduledCampaign] = await db.select().from(schema.campaigns)
+      .where(eq(schema.campaigns.id, scheduledCampaign.data.id));
+    assert.equal(persistedScheduledCampaign.status, 'SCHEDULED');
+    assert.equal(persistedScheduledCampaign.publicationRequestedBy, campaignManagerId);
+    const [prematurePublication] = await db.select().from(schema.campaignPublications)
+      .where(eq(schema.campaignPublications.campaignId, scheduledCampaign.data.id));
+    assert.equal(prematurePublication, undefined, 'Scheduled campaigns must not be public before activation');
+    const cancelScheduleResponse = await fetch(`${baseUrl}/api/v1/admin/campaigns/${scheduledCampaign.data.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: campaignManagerJar.header(),
+        'X-CSRF-Token': campaignManagerJar.getCsrf(),
+      },
+      body: JSON.stringify({ status: 'CANCELLED' }),
+    });
+    assert.equal(cancelScheduleResponse.status, 200);
 
     const categoriesRes = await fetch(`${baseUrl}/api/v1/admin/article-categories`, {
       headers: { Cookie: adminJar.header() },

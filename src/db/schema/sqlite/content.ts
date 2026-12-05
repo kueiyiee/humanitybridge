@@ -3,6 +3,7 @@ export const cmsContent = sqliteTable(
   'cms_content',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
+    publicationReference: text('publication_reference'),
     type: text('type').notNull(),
     slug: text('slug').notNull(),
     title: text('title').notNull(),
@@ -31,6 +32,7 @@ export const cmsContent = sqliteTable(
   },
   (table) => ({
     typeSlugUnique: uniqueIndex('ux_cms_content_type_slug').on(table.type, table.slug),
+    publicationReferenceUnique: uniqueIndex('ux_cms_content_publication_reference').on(table.publicationReference),
     typeStatusIdx: index('ix_cms_content_type_status').on(table.type, table.status),
     publishedIdx: index('ix_cms_content_published_at').on(table.publishedAt),
     authorIdx: index('ix_cms_content_author').on(table.authorId),

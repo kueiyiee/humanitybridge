@@ -559,7 +559,7 @@ export function AdminDocumentEditor({ onBack }: { onBack: () => void }) {
     <main className="hb-doc-editor -mx-4 -mt-5 min-h-[calc(100vh-3rem)] bg-[#e9eaec] text-slate-800 dark:bg-[#202224] dark:text-slate-100 sm:-mx-6 lg:-mx-8">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-3 py-2 backdrop-blur dark:border-white/10 dark:bg-[#141617]/95 sm:px-6">
         <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-3">
-          <button type="button" className={toolbarButton} title="Back to Document Centre" aria-label="Back to Document Centre" onClick={onBack}><ArrowLeft className="h-4 w-4" /></button>
+          <button type="button" className={toolbarButton} title="Back to Document Repository" aria-label="Back to Document Repository" onClick={onBack}><ArrowLeft className="h-4 w-4" /></button>
           <FileText className="hidden h-5 w-5 text-slate-500 sm:block" />
           <input
             aria-label="Document title"

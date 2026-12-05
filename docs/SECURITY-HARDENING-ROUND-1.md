@@ -12,7 +12,7 @@ This endpoint remains a public reference lookup. Production deployments should u
 
 ### Authenticated mutation origin checks
 
-Cookie-authenticated mutating requests now compare a supplied browser `Origin` (or `Referer` fallback) with the configured `APP_URL` origin before accepting the signed double-submit CSRF token. Malformed and cross-origin values are rejected. Requests without either browser header continue to rely on the existing signed CSRF token requirement.
+Cookie-authenticated mutating requests compare a supplied browser `Origin` (or `Referer` fallback) with the configured `APP_URL` origin and the origin of the current request before accepting the signed double-submit CSRF token. The request-origin check supports legitimate host/port aliases used by local XAMPP and reverse-proxy deployments. Malformed and unrelated cross-origin values are rejected. Requests without either browser header continue to rely on the existing signed CSRF token requirement.
 
 ## Verification
 

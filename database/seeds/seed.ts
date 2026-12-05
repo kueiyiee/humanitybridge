@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { db, schema, nowUtc } from '../../src/db/index';
 import { hashPasswordArgon2id, generateTotpSecret, encryptMfaSecret } from '../../src/server/utils/crypto';
 import {
@@ -6,21 +7,60 @@ import {
   ROLE_DISPLAY_NAMES,
   ROLE_PERMISSIONS,
 } from '../../packages/shared/types';
-import { count } from 'drizzle-orm';
+import {
+  DEFAULT_PUBLIC_SITE_CONTENT,
+  PUBLIC_SITE_CONTENT_SETTING_KEY,
+} from '../../packages/shared/siteContent';
+import { count, eq } from 'drizzle-orm';
 
 export async function seedIfEmpty() {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Demo seeding is disabled in production.');
   }
+  const defaultStoryCategories = [
+    { slug: 'community-resilience', name: 'Community Resilience', description: 'Stories of local leadership and shared recovery.' },
+    { slug: 'health-dignity', name: 'Health & Dignity', description: 'Frontline maternal and primary healthcare initiatives.' },
+    { slug: 'education-futures', name: 'Education & Futures', description: 'Youth scholars and neighborhood learning spaces.' },
+    { slug: 'sustainable-water', name: 'Sustainable Water', description: 'Solar water engineering led by local communities.' },
+  ];
+  const existingStoryCategories = await db.select({ slug: schema.storyCategories.slug }).from(schema.storyCategories);
+  const existingStoryCategorySlugs = new Set(existingStoryCategories.map((category) => category.slug));
+  const missingStoryCategories = defaultStoryCategories.filter((category) => !existingStoryCategorySlugs.has(category.slug));
+  if (missingStoryCategories.length) {
+    await db.insert(schema.storyCategories).values(missingStoryCategories);
+  }
+
   const [{ value: userCount }] = await db.select({ value: count() }).from(schema.users);
   if (Number(userCount) > 0) {
-    return { seeded: false, reason: 'Database already populated' };
+    const [existingSiteContent] = await db.select({
+      settingKey: schema.systemSettings.settingKey,
+    }).from(schema.systemSettings)
+      .where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY))
+      .limit(1);
+    if (!existingSiteContent) {
+      await db.insert(schema.systemSettings).values({
+        settingKey: PUBLIC_SITE_CONTENT_SETTING_KEY,
+        settingValue: JSON.stringify(DEFAULT_PUBLIC_SITE_CONTENT),
+        isPublic: true,
+        updatedBy: null,
+        updatedAt: nowUtc(),
+      });
+    }
+    return {
+      seeded: false,
+      reason: missingStoryCategories.length || !existingSiteContent
+        ? 'Missing editorial categories or public site configuration were added; demo records were not inserted because the database is populated'
+        : 'Database already populated',
+    };
   }
 
   const ts = nowUtc();
 
   // 1. Roles & Permissions
-  await db.insert(schema.roles).values(ALL_DASHBOARD_ROLES.map((code) => ({
+  const existingRoles = await db.select({ code: schema.roles.code }).from(schema.roles);
+  const existingRoleCodes = new Set(existingRoles.map((role) => role.code));
+  const missingRoles = ALL_DASHBOARD_ROLES.filter((code) => !existingRoleCodes.has(code));
+  if (missingRoles.length) await db.insert(schema.roles).values(missingRoles.map((code) => ({
     code,
     displayName: ROLE_DISPLAY_NAMES[code],
     description: code === DASHBOARD_ROLES.PLATFORM_ADMIN
@@ -94,7 +134,7 @@ export async function seedIfEmpty() {
       userId: adminUser.id,
       displayName: 'Dr. Amara Mensah',
       region: 'Global Operations Hub',
-      organization: 'HumanityBridge Secretariat',
+      organization: 'HumanityBridge SS Secretariat',
       bio: 'Director of Humanitarian Governance and Safeguarding.',
       preferredLanguage: 'en',
       createdAt: ts,
@@ -137,13 +177,6 @@ export async function seedIfEmpty() {
     { slug: 'livelihoods', name: 'Food Security & Livelihoods', description: 'Drip irrigation, seeds, and cooperative tools.' },
     { slug: 'shelter', name: 'Dignified Shelter', description: 'Weather-resilient housing repair and emergency relief.' },
   ].map((c) => ({ ...c, createdAt: ts })));
-
-  await db.insert(schema.storyCategories).values([
-    { slug: 'community-resilience', name: 'Community Resilience', description: 'Stories of local leadership and shared recovery.' },
-    { slug: 'health-dignity', name: 'Health & Dignity', description: 'Frontline maternal and primary healthcare initiatives.' },
-    { slug: 'education-futures', name: 'Education & Futures', description: 'Youth scholars and neighborhood learning spaces.' },
-    { slug: 'sustainable-water', name: 'Sustainable Water', description: 'Solar water engineering led by local communities.' },
-  ]);
 
   await db.insert(schema.articleCategories).values([
     { slug: 'field-dispatches', name: 'Field Dispatches' },
@@ -393,13 +426,13 @@ export async function seedIfEmpty() {
   );
 
   // 6. Active Humanitarian Campaigns
-  const nextQuarter = new Date(Date.now() + 90 * 86400000).toISOString();
+  const nextQuarter = new Date(Date.now() + 90 * 86400000);
   await db.insert(schema.campaigns).values([
     {
       slug: 'solar-power-for-community-clinics',
       title: 'Solar Power for Rural Community Clinics',
       summary: 'Installing clean photovoltaic microgrids and cold-chain vaccine storage across four verified community clinics.',
-      description: `Reliable electricity is the quiet foundation of safe childbirth, vaccine preservation, and emergency triage. This verified campaign funds commercial-grade rooftop solar arrays, lithium-iron-phosphate battery banks, and local technician training across four rural clinics.\n\nEvery dollar confirmed through the HumanityBridge ledger is reconciled against supplier invoices and documented by field coordinators with dated inspection photographs.`,
+      description: `Reliable electricity is the quiet foundation of safe childbirth, vaccine preservation, and emergency triage. This verified campaign funds commercial-grade rooftop solar arrays, lithium-iron-phosphate battery banks, and local technician training across four rural clinics.\n\nEvery dollar confirmed through the HumanityBridge SS ledger is reconciled against supplier invoices and documented by field coordinators with dated inspection photographs.`,
       targetAmount: 45000,
       raisedAmount: 28400,
       currency: 'USD',
@@ -595,8 +628,8 @@ export async function seedIfEmpty() {
       title: 'Quarterly Safeguarding & Financial Reconciliation Brief',
       categoryId: articleCats[1].id,
       authorId: adminUser.id,
-      summary: 'How HumanityBridge separates private beneficiary records from public verification ledgers while auditing every contribution.',
-      body: `Transparency without safeguarding puts vulnerable people at risk; safeguarding without transparency erodes donor trust. At HumanityBridge, both operate together by design.\n\nEvery humanitarian case undergoes a two-stage verification protocol before receiving a public verification reference or QR verification badge. Private telephone numbers, residential notes, and identity documents remain strictly inside access-controlled administrative vaults, while public viewers inspect verified needs, disbursement milestones, and reconciled campaign totals.`,
+      summary: 'How HumanityBridge SS separates private beneficiary records from public verification ledgers while auditing every contribution.',
+      body: `Transparency without safeguarding puts vulnerable people at risk; safeguarding without transparency erodes donor trust. At HumanityBridge SS, both operate together by design.\n\nEvery humanitarian case undergoes a two-stage verification protocol before receiving a public verification reference or QR verification badge. Private telephone numbers, residential notes, and identity documents remain strictly inside access-controlled administrative vaults, while public viewers inspect verified needs, disbursement milestones, and reconciled campaign totals.`,
       coverImageUrl: '/src/assets/images/campaign_clean_energy_1794840711620.jpg',
       status: 'PUBLISHED',
       publishedAt: ts,
@@ -634,7 +667,14 @@ export async function seedIfEmpty() {
   ]);
 
   await db.insert(schema.systemSettings).values([
-    { settingKey: 'org_name', settingValue: 'HumanityBridge', isPublic: true, updatedBy: adminUser.id, updatedAt: ts },
+    { settingKey: 'org_name', settingValue: 'HumanityBridge SS', isPublic: true, updatedBy: adminUser.id, updatedAt: ts },
+    {
+      settingKey: PUBLIC_SITE_CONTENT_SETTING_KEY,
+      settingValue: JSON.stringify(DEFAULT_PUBLIC_SITE_CONTENT),
+      isPublic: true,
+      updatedBy: adminUser.id,
+      updatedAt: ts,
+    },
     { settingKey: 'org_tagline', settingValue: 'Together for a Dignified and Hopeful Tomorrow.', isPublic: true, updatedBy: adminUser.id, updatedAt: ts },
     { settingKey: 'contact_email', settingValue: 'contact@humanitybridge.example', isPublic: true, updatedBy: adminUser.id, updatedAt: ts },
     { settingKey: 'safeguarding_email', settingValue: 'safeguarding@humanitybridge.example', isPublic: true, updatedBy: adminUser.id, updatedAt: ts },
@@ -649,7 +689,7 @@ export async function seedIfEmpty() {
     action: 'SYSTEM_INITIAL_SEED',
     resourceType: 'system',
     resourceId: 'bootstrap',
-    detailsJson: JSON.stringify({ note: 'Initial HumanityBridge relational dataset initialized' }),
+    detailsJson: JSON.stringify({ note: 'Initial HumanityBridge SS relational dataset initialized' }),
     ipAddress: '127.0.0.1',
     createdAt: ts,
   });

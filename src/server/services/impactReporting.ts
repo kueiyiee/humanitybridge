@@ -1,10 +1,14 @@
-import { and, count, desc, eq, exists, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db, getDbDiagnostics, nowUtc, schema } from '../../db/index';
+import { logger } from '../config/logger';
+import { publicActiveCampaignCondition } from '../utils/publicContent';
 
 export type ImpactReportingPeriod = '30d' | '90d' | '12m' | 'all';
 
 const IMPACT_CACHE_TTL_MS = 15_000;
 const MIN_CASES_FOR_COUNTRY_REPORTING = 5;
+const SUCCESSFUL_PAYMENT_STATUSES = ['SUCCESS', 'SUCCEEDED', 'COMPLETED', 'CONFIRMED', 'SETTLED'];
+let supportContributionsAvailable: Promise<boolean> | null = null;
 
 type TrendPoint = {
   period: string;
@@ -38,6 +42,8 @@ export interface ImpactSummary {
   financialSummary: {
     confirmedDonationsUsd: number;
     confirmedDonationCount: number;
+    confirmedContributionCount: number;
+    confirmedDonationsByCurrency: Array<{ currency: string; amount: number; count: number }>;
     distributedAssistanceUsd: number;
     distributedCount: number;
   };
@@ -71,9 +77,9 @@ function eligiblePublicCase() {
 
 function getPeriodStart(period: ImpactReportingPeriod, now: Date): Date | null {
   const start = new Date(now);
-  if (period === '30d') start.setDate(start.getDate() - 30);
-  else if (period === '90d') start.setDate(start.getDate() - 90);
-  else if (period === '12m') start.setFullYear(start.getFullYear() - 1);
+  if (period === '30d') start.setUTCDate(start.getUTCDate() - 30);
+  else if (period === '90d') start.setUTCDate(start.getUTCDate() - 90);
+  else if (period === '12m') start.setUTCFullYear(start.getUTCFullYear() - 1);
   else return null;
   return start;
 }
@@ -92,21 +98,76 @@ function getDistributionBucketSql(period: ImpactReportingPeriod) {
     : sql<string>`strftime(${pattern}, ${schema.assistanceDistributions.distributedAt})`;
 }
 
+async function hasSupportContributionsTable() {
+  supportContributionsAvailable ??= (async () => {
+    try {
+      await db.select({ id: schema.supportContributions.id })
+        .from(schema.supportContributions)
+        .limit(1);
+      return true;
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.message} ${String(error.cause || '')}` : String(error);
+      if (!/support_contributions.*(?:doesn't exist|does not exist|no such table)|no such table.*support_contributions/i.test(detail)) {
+        throw error;
+      }
+      logger.warn('Impact reporting is using available verified payment sources; the support contributions table is not present in this database.', {
+        table: 'support_contributions',
+      });
+      return false;
+    }
+  })();
+  return supportContributionsAvailable;
+}
+
+function verifiedPublicDonationCondition(includeSupportContributions: boolean) {
+  const verifiedSources = [
+    exists(
+      db.select({ value: sql<number>`1` })
+        .from(schema.externalContributionRecords)
+        .where(and(
+          eq(schema.externalContributionRecords.donationId, schema.donations.id),
+          eq(schema.externalContributionRecords.status, 'VERIFIED'),
+        )),
+    ),
+    exists(
+      db.select({ value: sql<number>`1` })
+        .from(schema.paymentTransactions)
+        .where(and(
+          eq(schema.paymentTransactions.donationId, schema.donations.id),
+          eq(schema.paymentTransactions.verifiedByWebhook, true),
+          inArray(schema.paymentTransactions.status, SUCCESSFUL_PAYMENT_STATUSES),
+        )),
+    ),
+  ];
+  if (includeSupportContributions) {
+    verifiedSources.push(exists(
+      db.select({ value: sql<number>`1` })
+        .from(schema.supportContributions)
+        .where(and(
+          eq(schema.supportContributions.donationReference, schema.donations.donationReference),
+          eq(schema.supportContributions.status, 'VERIFIED'),
+        )),
+    ));
+  }
+  return and(
+    eq(schema.donations.status, 'CONFIRMED'),
+    isNotNull(schema.donations.confirmedAt),
+    or(...verifiedSources),
+  );
+}
+
 async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactSummary> {
   const now = new Date();
   const startDate = getPeriodStart(period, now);
   const verifiedCaseFilter = eligiblePublicCase();
-  const donationFilter = and(
-    eq(schema.donations.status, 'CONFIRMED'),
-    eq(schema.donations.currency, 'USD'),
-    isNotNull(schema.donations.confirmedAt),
-  );
+  const donationFilter = verifiedPublicDonationCondition(await hasSupportContributionsTable());
+  const usdDonationFilter = and(donationFilter, eq(schema.donations.currency, 'USD'));
   const distributionFilter = and(
     verifiedCaseFilter,
     eq(schema.assistanceDistributions.currency, 'USD'),
   );
 
-  const [caseTotals, categoryRows, countryRows, donationTotals, distributionTotals, donationTrends, distributionTrends, campaignTotals, countryDistributionRows] =
+  const [caseTotals, categoryRows, countryRows, donationTotals, donationCurrencyRows, distributionTotals, donationTrends, distributionTrends, campaignTotals, countryDistributionRows] =
     await Promise.all([
       db.select({
         count: count(),
@@ -134,7 +195,13 @@ async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactS
       db.select({
         amount: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
         count: count(),
-      }).from(schema.donations).where(donationFilter),
+      }).from(schema.donations).where(usdDonationFilter),
+      db.select({
+        currency: schema.donations.currency,
+        amount: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
+        count: count(),
+      }).from(schema.donations).where(donationFilter)
+        .groupBy(schema.donations.currency).orderBy(schema.donations.currency),
       db.select({
         amount: sql<number>`coalesce(sum(${schema.assistanceDistributions.amountUsd}), 0)`,
         count: count(),
@@ -145,7 +212,7 @@ async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactS
         period: getBucketSql(schema.donations.confirmedAt, period).as('period'),
         amount: sql<number>`coalesce(sum(${schema.donations.amount}), 0)`,
       }).from(schema.donations)
-        .where(and(donationFilter, startDate ? sql`${schema.donations.confirmedAt} >= ${startDate}` : undefined))
+        .where(and(usdDonationFilter, startDate ? sql`${schema.donations.confirmedAt} >= ${startDate}` : undefined))
         .groupBy(sql`period`),
       db.select({
         period: getDistributionBucketSql(period).as('period'),
@@ -154,12 +221,9 @@ async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactS
         .innerJoin(schema.humanitarianCases, eq(schema.assistanceDistributions.caseId, schema.humanitarianCases.id))
       .where(and(distributionFilter, startDate ? sql`${schema.assistanceDistributions.distributedAt} >= ${startDate}` : undefined))
         .groupBy(sql`period`),
-      db.select({
-        status: schema.campaigns.status,
-        count: count(),
-      }).from(schema.campaigns)
-        .where(isNull(schema.campaigns.deletedAt))
-        .groupBy(schema.campaigns.status),
+      db.select({ count: count() })
+        .from(schema.campaigns)
+        .where(publicActiveCampaignCondition()),
       db.select({
         country: schema.communityLocations.country,
         amount: sql<number>`coalesce(sum(${schema.assistanceDistributions.amountUsd}), 0)`,
@@ -189,8 +253,9 @@ async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactS
   const caseCount = Number(caseTotals[0]?.count || 0);
   const reportedPeopleAcrossCases = Number(caseTotals[0]?.reportedPeople || 0);
   const confirmedDonationCount = Number(donationTotals[0]?.count || 0);
+  const confirmedContributionCount = donationCurrencyRows.reduce((sum, row) => sum + Number(row.count || 0), 0);
   const distributedCount = Number(distributionTotals[0]?.count || 0);
-  const activeCampaigns = Number(campaignTotals.find((row) => row.status === 'ACTIVE')?.count || 0);
+  const activeCampaigns = Number(campaignTotals[0]?.count || 0);
   const distributionByCountry = new Map(
     countryDistributionRows.map((row) => [row.country, Number(row.amount || 0)]),
   );
@@ -223,13 +288,19 @@ async function loadImpactSummary(period: ImpactReportingPeriod): Promise<ImpactS
     financialSummary: {
       confirmedDonationsUsd: Number(donationTotals[0]?.amount || 0),
       confirmedDonationCount,
+      confirmedContributionCount,
+      confirmedDonationsByCurrency: donationCurrencyRows.map((row) => ({
+        currency: row.currency.toUpperCase(),
+        amount: Number(row.amount || 0),
+        count: Number(row.count || 0),
+      })),
       distributedAssistanceUsd: Number(distributionTotals[0]?.amount || 0),
       distributedCount,
     },
     trendSeries: Array.from(trends.values()).sort((a, b) => a.period.localeCompare(b.period)),
     reportingPeriod: period,
     reportingStatus:
-      caseCount || activeCampaigns || confirmedDonationCount || distributedCount ? 'AVAILABLE' : 'EMPTY',
+      caseCount || activeCampaigns || confirmedContributionCount || distributedCount ? 'AVAILABLE' : 'EMPTY',
     lastUpdatedAt: nowUtc(),
     privacyThreshold: MIN_CASES_FOR_COUNTRY_REPORTING,
   };

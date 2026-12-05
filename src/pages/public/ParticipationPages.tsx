@@ -14,6 +14,12 @@ type VolunteerForm = z.infer<typeof volunteerApplicationSchema>;
 type PartnerForm = z.infer<typeof partnershipEnquirySchema>;
 type ContactForm = z.infer<typeof contactMessageSchema>;
 
+function newSubmissionKey() {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function VolunteerPage() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +32,7 @@ export function VolunteerPage() {
   const onSubmit = async (values: VolunteerForm) => {
     setError(null);
     try {
-      await apiRequest('/public/volunteers', { method: 'POST', body: JSON.stringify(values) });
+      await apiRequest('/public/volunteers', { method: 'POST', headers: { 'Idempotency-Key': newSubmissionKey() }, body: JSON.stringify(values) });
       setSubmitted(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Submission failed');
@@ -120,7 +126,7 @@ export function PartnershipPage() {
   const onSubmit = async (values: PartnerForm) => {
     setError(null);
     try {
-      await apiRequest('/public/partnerships', { method: 'POST', body: JSON.stringify(values) });
+      await apiRequest('/public/partnerships', { method: 'POST', headers: { 'Idempotency-Key': newSubmissionKey() }, body: JSON.stringify(values) });
       setSubmitted(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Submission failed');
@@ -133,7 +139,7 @@ export function PartnershipPage() {
         Partnership Enquiries
       </h1>
       <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
-        Partner with HumanityBridge on community health, clean water, education, or transparent humanitarian logistics.
+        Partner with HumanityBridge SS on community health, clean water, education, or transparent humanitarian logistics.
       </p>
 
       <div className="mt-8 bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8">
@@ -211,7 +217,7 @@ export function ContactPage() {
   const onSubmit = async (values: ContactForm) => {
     setError(null);
     try {
-      await apiRequest('/public/contact', { method: 'POST', body: JSON.stringify(values) });
+      await apiRequest('/public/contact', { method: 'POST', headers: { 'Idempotency-Key': newSubmissionKey() }, body: JSON.stringify(values) });
       setSubmitted(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to send message');
@@ -221,7 +227,7 @@ export function ContactPage() {
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       <h1 className="font-editorial text-4xl font-semibold text-[#0B1F3A] dark:text-white">
-        Contact HumanityBridge
+        Contact HumanityBridge SS
       </h1>
       <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
         Reach our coordination desk for programme enquiries, media requests, or accessibility support.
@@ -251,6 +257,21 @@ export function ContactPage() {
                 <label className="block text-sm font-medium mb-1">Email Address</label>
                 <input type="email" {...register('email')} className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#071324] text-sm" />
                 {errors.email && <p className="text-xs text-rose-600 mt-1">{errors.email.message}</p>}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">Telephone (Optional)</label>
+                <input {...register('phone')} className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#071324] text-sm" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Message Category</label>
+                <select {...register('category')} defaultValue="GENERAL_CONTACT" className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#071324] text-sm">
+                  <option value="GENERAL_CONTACT">General Contact Inquiry</option>
+                  <option value="PROGRAMME_INQUIRY">Programme Inquiry</option>
+                  <option value="SUPPORT_REQUEST">Support Request</option>
+                  <option value="OTHER">Other Correspondence</option>
+                </select>
               </div>
             </div>
             <div>

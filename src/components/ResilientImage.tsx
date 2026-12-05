@@ -6,9 +6,22 @@ interface ResilientImageProps {
   alt: string;
   className?: string;
   fallbackTitle?: string;
+  loading?: 'eager' | 'lazy';
+  fetchPriority?: 'high' | 'low' | 'auto';
+  width?: number;
+  height?: number;
 }
 
-export function ResilientImage({ src, alt, className = '', fallbackTitle }: ResilientImageProps) {
+export function ResilientImage({
+  src,
+  alt,
+  className = '',
+  fallbackTitle,
+  loading = 'lazy',
+  fetchPriority,
+  width,
+  height,
+}: ResilientImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
@@ -33,7 +46,10 @@ export function ResilientImage({ src, alt, className = '', fallbackTitle }: Resi
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
-      loading="lazy"
+      loading={loading}
+      fetchPriority={fetchPriority}
+      width={width}
+      height={height}
     />
   );
 }

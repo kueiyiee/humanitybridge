@@ -1,7 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { logger } from '../config/logger';
-import { env } from '../config/env';
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -42,15 +41,23 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
 
   const message = err instanceof Error ? err.message : 'Internal server error';
+  const errorCode = err && typeof err === 'object' && 'code' in err
+    ? String((err as { code?: unknown }).code || '')
+    : undefined;
+  const cause = err instanceof Error && 'cause' in err
+    ? (err as Error & { cause?: unknown }).cause
+    : undefined;
   logger.error('Unhandled request error', {
     path: req.path,
     method: req.method,
     error: message,
+    errorCode,
+    cause: cause instanceof Error ? cause.message : cause,
   });
 
   return res.status(500).json({
     success: false,
-    message: env.isProduction ? 'An unexpected error occurred' : message,
+    message: 'The request could not be completed. Please try again.',
     data: null,
   });
 }

@@ -114,8 +114,8 @@ export async function generateDocumentPdf(input: GeneratedDocumentInput): Promis
   const pdf = await PDFDocument.create();
   pdf.setTitle(input.title);
   pdf.setSubject(input.subject);
-  pdf.setAuthor(input.organisation.officialName || 'HumanityBridge');
-  pdf.setCreator('HumanityBridge Document Centre');
+  pdf.setAuthor(input.organisation.officialName || 'HumanityBridge SS');
+  pdf.setCreator('HumanityBridge SS Document Centre');
 
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -182,7 +182,7 @@ export async function generateDocumentPdf(input: GeneratedDocumentInput): Promis
       height: logoHeight,
     });
 
-    const organisationName = input.organisation.officialName?.trim() || 'HumanityBridge';
+    const organisationName = input.organisation.officialName?.trim() || 'HumanityBridge SS';
     page.drawText(organisationName, {
       x: MARGIN + 112,
       y: pageHeight - 48,

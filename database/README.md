@@ -28,6 +28,8 @@ Do not run Drizzle Kit's MySQL migration commands against SQLite.
 
 Set USE_MYSQL=true and a valid MySQL DATABASE_URL. Back up the target database, review migration SQL, apply migrations in staging, validate data and constraints, then schedule production migration and rollback procedures.
 
+Migration `0015_plain_puff_adder.sql` adds public community comments and well-wisher support submissions. Public comments remain unpublished until approved by an authorised moderator. Monetary support submissions record external transfers only; they remain excluded from verified totals until an authorised administrator independently verifies them. This application does not initiate online payments.
+
 ## Schema parity
 
 When adding or changing a persisted field:

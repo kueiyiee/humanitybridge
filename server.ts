@@ -2,13 +2,16 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { and, desc, eq, gt, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
 import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './src/server/app';
-import { env, validateProductionEnvironment } from './src/server/config/env';
-import { checkDatabaseConnection, db, schema, nowUtc } from './src/db/index';
+import { env, validateEnvironment } from './src/server/config/env';
+import { checkDatabaseConnection, db, schema, nowUtc, toDatabaseTimestamp } from './src/db/index';
 import { logger } from './src/server/config/logger';
 import { CMS_CONTENT_SECTIONS, type CmsContentType } from './packages/shared/types';
+import { publicStorySafeguardingCondition } from './src/server/utils/storySafeguarding';
+import { getStoryPublicationBlockers } from './src/server/utils/storySafeguarding';
+import { writeAuditLog } from './src/server/services/auditService';
 
 function escapeHtmlAttribute(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -21,7 +24,7 @@ function escapeHtmlAttribute(value: string): string {
 }
 
 async function startServer() {
-  validateProductionEnvironment();
+  validateEnvironment();
   await checkDatabaseConnection();
 
   const app = createApiApp();
@@ -43,21 +46,7 @@ async function startServer() {
         publishedAt: schema.stories.publishedAt,
       }).from(schema.stories)
         .innerJoin(schema.storyConsents, eq(schema.stories.id, schema.storyConsents.storyId))
-        .where(and(
-          eq(schema.stories.status, 'PUBLISHED'),
-          eq(schema.storyConsents.consentStory, true),
-          or(
-            eq(schema.storyConsents.consentMedia, true),
-            and(
-              isNull(schema.stories.coverImageUrl),
-              notExists(db.select({ value: sql<number>`1` }).from(schema.storyMedia)
-                .where(eq(schema.storyMedia.storyId, schema.stories.id))),
-            ),
-          ),
-          or(eq(schema.stories.isMinorSubject, false), eq(schema.storyConsents.guardianConsentRecorded, true)),
-          isNull(schema.storyConsents.withdrawnAt),
-          isNull(schema.stories.deletedAt),
-        ))
+        .where(publicStorySafeguardingCondition())
         .orderBy(desc(schema.stories.publishedAt));
       const now = nowUtc();
       const cmsRecords = await db.select({
@@ -110,22 +99,7 @@ async function startServer() {
         consentMedia: schema.storyConsents.consentMedia,
       }).from(schema.stories)
         .innerJoin(schema.storyConsents, eq(schema.stories.id, schema.storyConsents.storyId))
-        .where(and(
-          eq(schema.stories.slug, req.params.slug),
-          eq(schema.stories.status, 'PUBLISHED'),
-          eq(schema.storyConsents.consentStory, true),
-          or(
-            eq(schema.storyConsents.consentMedia, true),
-            and(
-              isNull(schema.stories.coverImageUrl),
-              notExists(db.select({ value: sql<number>`1` }).from(schema.storyMedia)
-                .where(eq(schema.storyMedia.storyId, schema.stories.id))),
-            ),
-          ),
-          or(eq(schema.stories.isMinorSubject, false), eq(schema.storyConsents.guardianConsentRecorded, true)),
-          isNull(schema.storyConsents.withdrawnAt),
-          isNull(schema.stories.deletedAt),
-        ))
+        .where(and(eq(schema.stories.slug, req.params.slug), publicStorySafeguardingCondition()))
         .limit(1);
       if (!story) return next();
 
@@ -160,7 +134,7 @@ async function startServer() {
         `<meta ${attribute}="${escapeHtmlAttribute(name)}" content="${escapeHtmlAttribute(content)}">`,
       ).join('');
       const canonicalTag = `<link rel="canonical" href="${escapeHtmlAttribute(canonicalUrl)}">`;
-      const titleTag = `<title>${escapeHtmlAttribute(`${story.title} | HumanityBridge`)}</title>`;
+      const titleTag = `<title>${escapeHtmlAttribute(`${story.title} | HumanityBridge SS`)}</title>`;
       const template = fs.readFileSync(
         env.isProduction ? path.join(distDir, 'index.html') : path.resolve(process.cwd(), 'index.html'),
         'utf-8',
@@ -211,6 +185,11 @@ async function startServer() {
       const now = nowUtc();
       const due = await db.select({
         id: schema.stories.id,
+        authorId: schema.stories.authorId,
+        status: schema.stories.status,
+        isMinorSubject: schema.stories.isMinorSubject,
+        anonymousPublication: schema.stories.anonymousPublication,
+        coverImageUrl: schema.stories.coverImageUrl,
         publishedAt: schema.stories.publishedAt,
       }).from(schema.stories).where(and(
         eq(schema.stories.status, 'SCHEDULED'),
@@ -220,10 +199,68 @@ async function startServer() {
         if (!story.publishedAt) continue;
         const scheduledAt = new Date(String(story.publishedAt));
         if (scheduledAt.getTime() <= new Date(now).getTime()) {
-          await db.update(schema.stories).set({
-            status: 'PUBLISHED',
-            updatedAt: now,
-          }).where(eq(schema.stories.id, story.id));
+          const [consent] = await db.select().from(schema.storyConsents)
+            .where(eq(schema.storyConsents.storyId, story.id)).limit(1);
+          const [galleryImage] = await db.select({ id: schema.storyMedia.id })
+            .from(schema.storyMedia).where(eq(schema.storyMedia.storyId, story.id)).limit(1);
+          const blockers = getStoryPublicationBlockers(story, consent, Boolean(galleryImage));
+          const [evidence] = consent?.consentEvidenceMediaId
+            ? await db.select({
+                id: schema.mediaFiles.id,
+                storageScope: schema.mediaFiles.storageScope,
+              }).from(schema.mediaFiles)
+                .where(eq(schema.mediaFiles.id, consent.consentEvidenceMediaId)).limit(1)
+            : [];
+          if (!evidence || evidence.storageScope !== 'PRIVATE_STORY_CONSENT') {
+            blockers.push('The consent evidence is unavailable or not private.');
+          }
+          if (blockers.length) {
+            await db.update(schema.stories).set({
+              status: 'APPROVED',
+              publishedAt: null,
+              updatedAt: now,
+            }).where(and(
+              eq(schema.stories.id, story.id),
+              eq(schema.stories.status, 'SCHEDULED'),
+              lte(schema.stories.publishedAt, now),
+            ));
+            await writeAuditLog({
+              actorRole: 'SYSTEM',
+              action: 'STORY_SCHEDULED_PUBLICATION_BLOCKED',
+              resourceType: 'story',
+              resourceId: story.id,
+              details: { blockerCount: blockers.length },
+            });
+            logger.warn('Scheduled story publication blocked by safeguarding checks', {
+              storyId: story.id,
+              blockerCount: blockers.length,
+            });
+            continue;
+          }
+          await db.transaction(async (tx) => {
+            await tx.update(schema.stories).set({
+              status: 'PUBLISHED',
+              publishedAt: now,
+              updatedAt: now,
+            }).where(and(
+              eq(schema.stories.id, story.id),
+              eq(schema.stories.status, 'SCHEDULED'),
+              lte(schema.stories.publishedAt, now),
+            ));
+            await tx.update(schema.storyPublications).set({ publishedAt: now })
+              .where(and(
+                eq(schema.storyPublications.storyId, story.id),
+                eq(schema.storyPublications.scheduledFor, toDatabaseTimestamp(story.publishedAt)),
+              ));
+          });
+          await writeAuditLog({
+            actorUserId: null,
+            actorRole: 'SYSTEM',
+            action: 'STORY_SCHEDULED_PUBLICATION_COMPLETED',
+            resourceType: 'story',
+            resourceId: story.id,
+            details: { publishedAt: now },
+          });
           logger.info('Scheduled story publication completed', { storyId: story.id });
         }
       }
@@ -236,13 +273,77 @@ async function startServer() {
   await publishScheduledStories();
   setInterval(() => { void publishScheduledStories(); }, 60_000).unref();
 
+  const activateScheduledCampaigns = async () => {
+    try {
+      const now = nowUtc();
+      const dueCampaigns = await db.select({
+        id: schema.campaigns.id,
+      }).from(schema.campaigns).where(and(
+        eq(schema.campaigns.status, 'SCHEDULED'),
+        isNull(schema.campaigns.deletedAt),
+        lte(schema.campaigns.startDate, now),
+        or(isNull(schema.campaigns.publicationAt), lte(schema.campaigns.publicationAt, now)),
+      ));
+      for (const campaign of dueCampaigns) {
+        const activated = await db.transaction(async (tx) => {
+          const result = await tx.update(schema.campaigns)
+            .set({ status: 'ACTIVE', updatedAt: now })
+            .where(and(
+              eq(schema.campaigns.id, campaign.id),
+              eq(schema.campaigns.status, 'SCHEDULED'),
+              lte(schema.campaigns.startDate, now),
+              or(isNull(schema.campaigns.publicationAt), lte(schema.campaigns.publicationAt, now)),
+            ));
+          const affectedRows = (result as unknown as { affectedRows?: number; changes?: number }).affectedRows
+            ?? (result as unknown as { affectedRows?: number; changes?: number }).changes;
+          if (affectedRows === 0) return false;
+          const [publication] = await tx.select({ id: schema.campaignPublications.id })
+            .from(schema.campaignPublications)
+            .where(eq(schema.campaignPublications.campaignId, campaign.id))
+            .limit(1);
+          if (!publication) {
+            const [campaignPublisher] = await tx.select({
+              publicationRequestedBy: schema.campaigns.publicationRequestedBy,
+              createdBy: schema.campaigns.createdBy,
+            })
+              .from(schema.campaigns)
+              .where(eq(schema.campaigns.id, campaign.id))
+              .limit(1);
+            if (!campaignPublisher) throw new Error('Scheduled campaign publisher could not be confirmed.');
+            await tx.insert(schema.campaignPublications).values({
+              campaignId: campaign.id,
+              publishedBy: campaignPublisher.publicationRequestedBy || campaignPublisher.createdBy,
+              publishedAt: now,
+            });
+          }
+          return true;
+        });
+        if (!activated) continue;
+        await writeAuditLog({
+          actorUserId: null,
+          actorRole: 'SYSTEM',
+          action: 'CAMPAIGN_SCHEDULED_PUBLICATION_COMPLETED',
+          resourceType: 'campaign',
+          resourceId: campaign.id,
+          details: { publishedAt: now },
+        });
+      }
+    } catch (error) {
+      logger.error('Scheduled campaign activation failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+  await activateScheduledCampaigns();
+  setInterval(() => { void activateScheduledCampaigns(); }, 60_000).unref();
+
   app.listen(env.port, '0.0.0.0', () => {
-    logger.info(`HumanityBridge full-stack platform running on http://0.0.0.0:${env.port}`);
+    logger.info(`HumanityBridge SS full-stack platform running on http://0.0.0.0:${env.port}`);
   });
 }
 
 startServer().catch((err) => {
-  logger.error('HumanityBridge startup failed', {
+  logger.error('HumanityBridge SS startup failed', {
     error: err instanceof Error ? err.message : String(err),
   });
   process.exit(1);

@@ -34,9 +34,9 @@ async function main() {
     if (!profileRows[0]) {
       await db.insert(schema.userProfiles).values({
         userId: existing.id,
-        displayName: 'HumanityBridge Owner Administrator',
+        displayName: 'HumanityBridge SS Owner Administrator',
         region: 'Global Operations',
-        organization: 'HumanityBridge',
+        organization: 'HumanityBridge SS',
         preferredLanguage: 'en',
         createdAt: ts,
         updatedAt: ts,
@@ -78,9 +78,9 @@ async function main() {
 
   await db.insert(schema.userProfiles).values({
     userId: created.id,
-    displayName: 'HumanityBridge Owner Administrator',
+    displayName: 'HumanityBridge SS Owner Administrator',
     region: 'Global Operations',
-    organization: 'HumanityBridge',
+    organization: 'HumanityBridge SS',
     preferredLanguage: 'en',
     createdAt: ts,
     updatedAt: ts,

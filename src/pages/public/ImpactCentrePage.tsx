@@ -50,6 +50,12 @@ const impactDataSchema = z.object({
   financialSummary: z.object({
     confirmedDonationsUsd: z.number().nonnegative(),
     confirmedDonationCount: z.number().nonnegative(),
+    confirmedContributionCount: z.number().nonnegative(),
+    confirmedDonationsByCurrency: z.array(z.object({
+      currency: z.string().length(3),
+      amount: z.number().nonnegative(),
+      count: z.number().nonnegative(),
+    })),
     distributedAssistanceUsd: z.number().nonnegative(),
     distributedCount: z.number().nonnegative(),
   }),
@@ -82,6 +88,23 @@ function money(value: number) {
     currency: 'USD',
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+function formatUpdatedAt(value: string | Date) {
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    hourCycle: 'h23', timeZone: 'Africa/Nairobi',
+  }).format(new Date(value)) + ' EAT';
+}
+
+function formatCurrency(value: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('en-GB', {
+      style: 'currency', currency, maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return `${currency} ${new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(value)}`;
+  }
 }
 
 function chartDate(value: string) {
@@ -191,31 +214,33 @@ export function ImpactCentrePage() {
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">Public accountability</p>
         <h1 className="mt-3 font-editorial text-4xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-5xl">Impact Centre</h1>
         <p className="mt-4 text-base leading-7 text-slate-600 dark:text-slate-300">
-          Measuring meaningful assistance through verified records, responsible reporting and transparent community impact.
+          Understanding the difference made through verified community support, responsible reporting and transparent records.
         </p>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-500 dark:text-slate-400">
-          Figures are aggregated from published, verified HumanityBridge records. Precise beneficiary locations and confidential personal information are not disclosed.
+          Explore published information about approved cases, active campaigns, verified contributions and confirmed assistance. Personal information and confidential beneficiary details are protected.
         </p>
       </header>
 
       <div className="mt-8 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white/70 px-4 py-3 text-xs text-slate-600 backdrop-blur dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
         <span className="inline-flex items-center gap-2 font-semibold">
           <span className="h-2 w-2 rounded-full bg-slate-700 dark:bg-slate-200" aria-hidden="true" />
-          {isPending ? 'Retrieving database report' : isError ? 'Reporting data unavailable' :
-            impact?.reportingStatus === 'EMPTY' ? 'No verified public records yet' : 'Live database reporting'}
+          {isPending ? 'Retrieving verified report' : isError ? 'Reporting service unavailable' :
+            impact?.reportingStatus === 'EMPTY' ? 'Impact reporting is being established' : 'Verified public reporting'}
         </span>
         <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">|</span>
-        <span>{impact ? `Updated ${new Date(impact.lastUpdatedAt).toLocaleString()}` : 'Last successful update unavailable'}</span>
+        <span aria-live="polite">{impact ? `Last updated: ${formatUpdatedAt(impact.lastUpdatedAt)}` : 'Last successful update unavailable'}</span>
+        {impact && <span className="basis-full text-slate-500 dark:text-slate-400 sm:basis-auto">Headline totals cover all verified records; the activity chart uses its selected reporting period.</span>}
         {impact && impact.reportingStatus !== 'EMPTY' &&
           <span className="rounded-md border border-slate-200 px-2 py-1 dark:border-slate-700">Verified public records</span>}
         <button type="button" onClick={() => void refetch({ cancelRefetch: true })} disabled={isFetching}
-          className="ml-auto rounded-md border border-slate-300 px-3 py-1.5 font-semibold transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800">
+          aria-label={isFetching ? 'Refreshing impact report' : 'Refresh impact report'}
+          className="ml-auto inline-flex min-h-10 items-center rounded-lg border border-slate-300 px-3 py-1.5 font-semibold transition-colors hover:bg-slate-100 disabled:cursor-wait disabled:opacity-60 dark:border-slate-700 dark:hover:bg-slate-800">
           {isFetching ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
 
       {isPending ? (
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4" aria-label="Loading impact metrics">
+        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4" aria-label="Loading impact metrics" aria-busy="true">
           {[1, 2, 3, 4].map((item) => <div key={item} className="h-48 animate-pulse rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900" />)}
         </div>
       ) : isError || !impact ? (
@@ -228,13 +253,38 @@ export function ImpactCentrePage() {
           </button>
         </div>
       ) : impact.reportingStatus === 'EMPTY' ? (
-        <div className="mt-8 rounded-xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900/75">
-          <p className="font-editorial text-xl font-semibold text-slate-950 dark:text-white">Verified impact records are not available yet.</p>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-            No published, verified public case, active campaign, confirmed USD donation, or qualifying assistance distribution was found in the reporting database. This report does not substitute sample figures for live records.
-          </p>
-          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Last checked {new Date(impact.lastUpdatedAt).toLocaleString()}.</p>
-        </div>
+        <section aria-labelledby="impact-empty-heading" className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/75">
+          <div className="border-b border-slate-200 bg-slate-50/80 px-6 py-8 dark:border-slate-800 dark:bg-slate-950/40 sm:px-9 sm:py-10">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/60 dark:text-cyan-200">
+              <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <p className="mt-6 text-xs font-bold uppercase tracking-[0.16em] text-cyan-800 dark:text-cyan-300">Careful reporting, built on evidence</p>
+            <h2 id="impact-empty-heading" className="mt-2 max-w-2xl font-editorial text-2xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-3xl">Impact reporting is being established</h2>
+            <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-600 dark:text-slate-300">
+              HumanityBridge SS publishes impact figures only when the underlying cases, contributions and assistance records meet the required verification standards.
+            </p>
+            <p className="mt-2 max-w-3xl text-sm leading-7 text-slate-600 dark:text-slate-300">
+              Public impact information will appear here as verified and approved records become available. There are currently no qualifying public records to report.
+            </p>
+          </div>
+          <div className="grid gap-6 px-6 py-6 sm:px-9 md:grid-cols-[1fr_auto] md:items-center">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Explore HumanityBridge SS</h3>
+              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Read community stories and learn how public cases, campaigns and contributions are reviewed.</p>
+            </div>
+            <nav aria-label="Explore public information" className="flex flex-wrap gap-2">
+              {[
+                ['/stories', 'Published stories'],
+                ['/cases', 'Approved cases'],
+                ['/campaigns', 'Campaigns'],
+                ['/policies/transparency', 'Accountability standards'],
+              ].map(([to, label]) => <Link key={to} to={to} className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-cyan-500 hover:bg-cyan-50 dark:border-slate-700 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40">{label}</Link>)}
+            </nav>
+          </div>
+          <div className="border-t border-slate-200 px-6 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400 sm:px-9">
+            Figures are refreshed from verified records. Confidential identities, payment evidence and precise beneficiary locations are never included in this public report.
+          </div>
+        </section>
       ) : (
         <>
           <section aria-label="Headline impact metrics" className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -270,8 +320,8 @@ export function ImpactCentrePage() {
               icon={<CircleDollarSign className="h-5 w-5" />}
               label="Confirmed Donations (USD)"
               value={money(impact.financialSummary.confirmedDonationsUsd)}
-              detail={`${impact.financialSummary.confirmedDonationCount} confirmed settlements`}
-              explanation="Only confirmed USD donation records with a confirmation timestamp contribute; other currencies are not converted or combined."
+              detail={`${impact.financialSummary.confirmedDonationCount} confirmed USD contributions`}
+              explanation="Amounts in other currencies are reported separately below and are never converted or combined with USD."
             />
             <MetricCard
               icon={<HandHeart className="h-5 w-5" />}
@@ -336,7 +386,18 @@ export function ImpactCentrePage() {
           <section className="mt-6 grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
             <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/75 sm:p-6">
               <h2 className="font-editorial text-xl font-semibold text-slate-950 dark:text-white">Financial Accountability Overview</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Confirmed USD donations and verified USD distributions.</p>
+              <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Confirmed contributions are grouped by currency. Amounts are not converted or combined across currencies.</p>
+              {impact.financialSummary.confirmedDonationsByCurrency.length > 0 && (
+                <ul className="mt-4 divide-y divide-slate-200 rounded-lg border border-slate-200 px-3 dark:divide-slate-800 dark:border-slate-800" aria-label="Confirmed contributions by currency">
+                  {impact.financialSummary.confirmedDonationsByCurrency.map((row) => (
+                    <li key={row.currency} className="flex items-center justify-between gap-4 py-3 text-sm">
+                      <span className="text-slate-600 dark:text-slate-300">Confirmed contributions ({row.currency}) <span className="text-xs text-slate-500">· {row.count.toLocaleString()}</span></span>
+                      <strong className="font-mono-tabular text-slate-950 dark:text-white">{formatCurrency(row.amount, row.currency)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-4 text-xs leading-5 text-slate-500 dark:text-slate-400">USD distributions are reported separately below. Pending, rejected and unverified contributions are excluded.</p>
               {impact.financialSummary.confirmedDonationsUsd > 0 || impact.financialSummary.distributedAssistanceUsd > 0 ? (
               <div className="mt-5 h-72">
                 <ResponsiveContainer width="100%" height="100%">

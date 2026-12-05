@@ -20,6 +20,7 @@ function getInitialTheme(): ThemeMode {
     // Storage may be unavailable in private browsing; use the system preference.
   }
 
+  if (window.location.pathname.startsWith('/admin')) return 'dark';
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 

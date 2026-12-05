@@ -39,6 +39,7 @@ export const fieldActivities = mysqlTable('field_activities', {
 
 export const volunteerApplications = mysqlTable('volunteer_applications', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  referenceCode: varchar('reference_code', { length: 40 }),
   fullName: varchar('full_name', { length: 120 }).notNull(),
   email: varchar('email', { length: 255 }).notNull(),
   phone: varchar('phone', { length: 48 }).notNull(),
@@ -46,8 +47,24 @@ export const volunteerApplications = mysqlTable('volunteer_applications', {
   skills: text('skills').notNull(),
   availability: varchar('availability', { length: 200 }).notNull(),
   motivation: text('motivation').notNull(),
+  country: varchar('country', { length: 120 }),
+  areasOfInterest: text('areas_of_interest'),
+  experience: text('experience'),
+  consent: boolean('consent').default(false),
+  priority: varchar('priority', { length: 24 }).notNull().default('NORMAL'),
   status: varchar('status', { length: 32 }).notNull().default('PENDING'),
   reviewedBy: bigint('reviewed_by', { mode: 'number', unsigned: true }).references(() => users.id),
+  assignedAdminId: bigint('assigned_admin_id', { mode: 'number', unsigned: true }).references(() => users.id),
+  submissionKey: varchar('submission_key', { length: 128 }),
+  receivedAt: timestamp('received_at', { fsp: 3 }),
+  readAt: timestamp('read_at', { fsp: 3 }),
+  assignedAt: timestamp('assigned_at', { fsp: 3 }),
+  reviewedAt: timestamp('reviewed_at', { fsp: 3 }),
+  respondedAt: timestamp('responded_at', { fsp: 3 }),
+  resolvedAt: timestamp('resolved_at', { fsp: 3 }),
+  closedAt: timestamp('closed_at', { fsp: 3 }),
+  archivedAt: timestamp('archived_at', { fsp: 3 }),
+  lastUpdatedAt: timestamp('last_updated_at', { fsp: 3 }),
   createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
 });
 
@@ -66,13 +83,30 @@ export const volunteers = mysqlTable('volunteers', {
 
 export const partnershipEnquiries = mysqlTable('partnership_enquiries', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  referenceCode: varchar('reference_code', { length: 40 }),
   organizationName: varchar('organization_name', { length: 160 }).notNull(),
   contactName: varchar('contact_name', { length: 120 }).notNull(),
   email: varchar('email', { length: 255 }).notNull(),
+  phone: varchar('phone', { length: 48 }),
+  country: varchar('country', { length: 120 }),
   organizationType: varchar('organization_type', { length: 48 }).notNull(),
   region: varchar('region', { length: 120 }).notNull(),
   proposalSummary: text('proposal_summary').notNull(),
+  partnershipCategory: varchar('partnership_category', { length: 120 }),
+  expectedContribution: text('expected_contribution'),
+  priority: varchar('priority', { length: 24 }).notNull().default('NORMAL'),
   status: varchar('status', { length: 32 }).notNull().default('PENDING'),
+  assignedAdminId: bigint('assigned_admin_id', { mode: 'number', unsigned: true }).references(() => users.id),
+  submissionKey: varchar('submission_key', { length: 128 }),
+  receivedAt: timestamp('received_at', { fsp: 3 }),
+  readAt: timestamp('read_at', { fsp: 3 }),
+  assignedAt: timestamp('assigned_at', { fsp: 3 }),
+  reviewedAt: timestamp('reviewed_at', { fsp: 3 }),
+  respondedAt: timestamp('responded_at', { fsp: 3 }),
+  resolvedAt: timestamp('resolved_at', { fsp: 3 }),
+  closedAt: timestamp('closed_at', { fsp: 3 }),
+  archivedAt: timestamp('archived_at', { fsp: 3 }),
+  lastUpdatedAt: timestamp('last_updated_at', { fsp: 3 }),
   createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
 });
 
@@ -147,10 +181,44 @@ export const articles = mysqlTable(
 
 export const contactMessages = mysqlTable('contact_messages', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  referenceCode: varchar('reference_code', { length: 40 }),
   name: varchar('name', { length: 120 }).notNull(),
   email: varchar('email', { length: 255 }).notNull(),
+  phone: varchar('phone', { length: 48 }),
   subject: varchar('subject', { length: 180 }).notNull(),
   message: text('message').notNull(),
+  category: varchar('category', { length: 48 }).notNull().default('GENERAL_CONTACT'),
+  priority: varchar('priority', { length: 24 }).notNull().default('NORMAL'),
   status: varchar('status', { length: 32 }).notNull().default('NEW'),
+  assignedAdminId: bigint('assigned_admin_id', { mode: 'number', unsigned: true }).references(() => users.id),
+  submissionKey: varchar('submission_key', { length: 128 }),
+  receivedAt: timestamp('received_at', { fsp: 3 }),
+  readAt: timestamp('read_at', { fsp: 3 }),
+  assignedAt: timestamp('assigned_at', { fsp: 3 }),
+  reviewedAt: timestamp('reviewed_at', { fsp: 3 }),
+  respondedAt: timestamp('responded_at', { fsp: 3 }),
+  resolvedAt: timestamp('resolved_at', { fsp: 3 }),
+  closedAt: timestamp('closed_at', { fsp: 3 }),
+  archivedAt: timestamp('archived_at', { fsp: 3 }),
+  lastUpdatedAt: timestamp('last_updated_at', { fsp: 3 }),
+  createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
+});
+
+export const communicationNotes = mysqlTable('communication_notes', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  recordType: varchar('record_type', { length: 32 }).notNull(),
+  recordId: bigint('record_id', { mode: 'number', unsigned: true }).notNull(),
+  note: text('note').notNull(),
+  authorId: bigint('author_id', { mode: 'number', unsigned: true }).references(() => users.id),
+  createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
+});
+
+export const communicationEvents = mysqlTable('communication_events', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  recordType: varchar('record_type', { length: 32 }).notNull(),
+  recordId: bigint('record_id', { mode: 'number', unsigned: true }).notNull(),
+  eventType: varchar('event_type', { length: 48 }).notNull(),
+  actorId: bigint('actor_id', { mode: 'number', unsigned: true }).references(() => users.id),
+  details: text('details'),
   createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
 });

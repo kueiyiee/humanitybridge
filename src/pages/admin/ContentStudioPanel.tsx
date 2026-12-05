@@ -16,6 +16,7 @@ import {
   AlignRight,
   Bold,
   Check,
+  Eye,
   ImagePlus,
   Italic,
   Link2,
@@ -26,12 +27,14 @@ import {
   Send,
   Underline as UnderlineIcon,
 } from 'lucide-react';
-import { CMS_CONTENT_SECTIONS, CMS_CONTENT_TYPES, type CmsContentStatus, type CmsContentType } from '../../../packages/shared/types';
+import { CMS_CONTENT_SECTIONS, CMS_CONTENT_STATUSES, CMS_CONTENT_TYPES, type ApiResponse, type CmsContentStatus, type CmsContentType } from '../../../packages/shared/types';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiRequest } from '../../services/api';
+import { getYouTubeEmbedUrl } from '../../utils/youtube';
 
 type CmsRecord = {
   id: number;
+  publicationReference: string | null;
   type: CmsContentType;
   slug: string;
   title: string;
@@ -53,7 +56,24 @@ type CmsRecord = {
   seoDescription: string | null;
   status: CmsContentStatus;
   authorName: string | null;
+  createdAt: string;
   updatedAt: string;
+  publishedAt: string | null;
+  wasEdited: boolean;
+  lastEditorName: string | null;
+  lastEditedAt: string | null;
+};
+
+type CmsListPayload = { items: CmsRecord[]; total: number; page: number; pageSize: number; statusCounts: Record<string, number> };
+
+type PublicationHistoryEntry = {
+  id: number;
+  action: string;
+  details: Record<string, unknown>;
+  actorName: string | null;
+  actorRole: string | null;
+  ipAddress: string | null;
+  createdAt: string;
 };
 
 type FormValues = {
@@ -110,6 +130,12 @@ function toLocalDateTime(value: string | null): string {
   return local.toISOString().slice(0, 16);
 }
 
+function formatContentTimestamp(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleString('en-GB');
+}
+
 function recordToForm(record: CmsRecord): FormValues {
   return {
     type: record.type,
@@ -132,7 +158,7 @@ function recordToForm(record: CmsRecord): FormValues {
 }
 
 function RichTextToolbar({ editor }: { editor: ReturnType<typeof useEditor> }) {
-  if (!editor) return null;
+  if (!editor || editor.isDestroyed) return null;
   const toggleButton = (label: string, active: boolean, action: () => void, icon: React.ReactNode) => (
     <button
       type="button"
@@ -194,28 +220,74 @@ function RichTextToolbar({ editor }: { editor: ReturnType<typeof useEditor> }) {
   );
 }
 
-export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coordinator' }) {
+export function ContentStudioPanel({
+  mode = 'admin',
+  embedded = false,
+  initialContentTypes,
+}: {
+  mode?: 'admin' | 'coordinator';
+  embedded?: boolean;
+  initialContentTypes?: CmsContentType[];
+}) {
   const coordinator = mode === 'coordinator';
   const { permissions } = useAuth();
   const queryClient = useQueryClient();
   const basePath = coordinator ? '/coordinator/cms-content' : '/admin/cms-content';
-  const queryKey = [coordinator ? 'coordinator-cms-content' : 'admin-cms-content'];
+  const listQueryPrefix = coordinator ? 'coordinator-cms-content' : 'admin-cms-content';
+  const [listFilters, setListFilters] = useState({
+    q: '',
+    status: 'ALL',
+    type: (initialContentTypes?.length === 1 ? initialContentTypes[0] : 'ALL') as CmsContentType | 'ALL',
+    page: 1,
+    dateFrom: '',
+    dateTo: '',
+  });
+  const queryKey = [
+    listQueryPrefix,
+    ...(coordinator ? [] : [listFilters, initialContentTypes?.join(',') || 'ALL_TYPES']),
+  ];
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [form, setForm] = useState<FormValues>(INITIAL_FORM);
+  const [form, setForm] = useState<FormValues>({
+    ...INITIAL_FORM,
+    type: initialContentTypes?.[0] || INITIAL_FORM.type,
+  });
   const [body, setBody] = useState<JSONContent>(EMPTY_BODY);
   const [feedback, setFeedback] = useState('');
+  const [coverPreviewError, setCoverPreviewError] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<PublicationHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
   const imageInput = useRef<HTMLInputElement>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
   const canPublish = permissions.includes('admin:news:publish');
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey,
-    queryFn: () => apiRequest<CmsRecord[]>(basePath),
+    queryFn: (): Promise<ApiResponse<CmsRecord[] | CmsListPayload>> => {
+      if (coordinator) return apiRequest<CmsRecord[] | CmsListPayload>(basePath);
+      const query = new URLSearchParams({ page: String(listFilters.page), pageSize: '25' });
+      if (listFilters.q) query.set('q', listFilters.q);
+      if (listFilters.status !== 'ALL') query.set('status', listFilters.status);
+      if (listFilters.dateFrom) query.set('dateFrom', listFilters.dateFrom);
+      if (listFilters.dateTo) query.set('dateTo', listFilters.dateTo);
+      if (listFilters.type !== 'ALL') query.set('type', listFilters.type);
+      else if (initialContentTypes?.length === 1) query.set('type', initialContentTypes[0]);
+      else if (initialContentTypes?.length) query.set('types', initialContentTypes.join(','));
+      return apiRequest<CmsRecord[] | CmsListPayload>(`${basePath}?${query}`);
+    },
   });
-  const records = data?.data || [];
+  const payload = data?.data;
+  const records = Array.isArray(payload) ? payload : payload?.items || [];
+  const statusCounts = Array.isArray(payload)
+    ? payload.reduce<Record<string, number>>((counts, record) => ({ ...counts, [record.status]: (counts[record.status] || 0) + 1 }), {})
+    : payload?.statusCounts || {};
+  const totalRecords = Array.isArray(payload) ? records.length : payload?.total || 0;
+  const pageCount = Math.max(1, Math.ceil(totalRecords / (Array.isArray(payload) ? 25 : payload?.pageSize || 25)));
   const editor = useEditor({
     extensions: [
-      StarterKit,
+      StarterKit.configure({ link: false, underline: false }),
       Link.configure({ openOnClick: false, protocols: ['http', 'https'] }),
       Image.configure({ allowBase64: false }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
@@ -233,12 +305,12 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
   });
 
   useEffect(() => {
-    if (editor) editor.commands.setContent(body);
+    if (editor && !editor.isDestroyed) editor.commands.setContent(body);
   }, [editor, body]);
 
   const createOrUpdate = useMutation({
     mutationFn: async (submitForReview: boolean) => {
-      if (!editor) throw new Error('The rich-text editor is not ready.');
+      if (!editor || editor.isDestroyed) throw new Error('The rich-text editor is not ready.');
       const payload = {
         ...form,
         tags: form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
@@ -253,9 +325,12 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
       });
     },
     onSuccess: async (result, submitted) => {
-      setFeedback(result.message);
+      const reference = result.data?.publicationReference;
+      setFeedback(reference
+        ? `${result.message} Reference Number: ${reference}`
+        : result.message);
       if (!selectedId && result.data?.id) setSelectedId(result.data.id);
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
       if (coordinator && submitted) setSelectedId(null);
     },
     onError: (saveError) => setFeedback(messageOf(saveError)),
@@ -273,7 +348,7 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
     }),
     onSuccess: async (result) => {
       setFeedback(result.message);
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     },
     onError: (statusError) => setFeedback(messageOf(statusError)),
   });
@@ -283,15 +358,60 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
     onSuccess: async (result) => {
       setFeedback(result.message);
       if (selectedId) startNew();
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     },
     onError: (deleteError) => setFeedback(messageOf(deleteError)),
   });
 
+  const duplicateMutation = useMutation({
+    mutationFn: (id: number) => apiRequest<CmsRecord>(`${basePath}/${id}/duplicate`, { method: 'POST' }),
+    onSuccess: async (result) => {
+      setFeedback(result.message);
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
+    },
+    onError: (duplicateError) => setFeedback(messageOf(duplicateError)),
+  });
+
+  async function saveAndPublish() {
+    if (!editor || editor.isDestroyed) {
+      setFeedback('The rich-text editor is not ready.');
+      return;
+    }
+    const text = editor.getText().trim();
+    if (!text) {
+      setFeedback('Add text before publishing.');
+      return;
+    }
+    const payload = {
+      ...form,
+      tags: form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      scheduledAt: form.scheduledAt ? new Date(form.scheduledAt).toISOString() : null,
+      expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
+      body: editor.getJSON(),
+    };
+    try {
+      const saved = await apiRequest<CmsRecord>(selectedId ? `${basePath}/${selectedId}` : basePath, {
+        method: selectedId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      const recordId = saved.data.id;
+      const published = await apiRequest<CmsRecord>(`${basePath}/${recordId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'PUBLISHED', notes: 'Published directly from the Unified Publishing Centre.' }),
+      });
+      setSelectedId(recordId);
+      setFeedback(`Publication successful. Reference Number: ${saved.data.publicationReference || 'Pending allocation'} · Status: ${published.data.status}`);
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
+    } catch (publishError) {
+      setFeedback(messageOf(publishError));
+    }
+  }
+
   function startNew() {
     setSelectedId(null);
-    setForm({ ...INITIAL_FORM, type: coordinator ? 'COMMUNITY_UPDATE' : 'ANNOUNCEMENT' });
+    setForm({ ...INITIAL_FORM, type: coordinator ? 'COMMUNITY_UPDATE' : initialContentTypes?.[0] || 'ANNOUNCEMENT' });
     setBody(EMPTY_BODY);
+    setCoverPreviewError(false);
     setFeedback('');
   }
 
@@ -299,11 +419,12 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
     setSelectedId(record.id);
     setForm(recordToForm(record));
     setBody(record.body);
+    setCoverPreviewError(false);
     setFeedback('');
   }
 
   async function uploadImage(file?: File) {
-    if (!file || !editor) return;
+    if (!file || !editor || editor.isDestroyed) return;
     const data = new FormData();
     data.append('file', file);
     data.append('scope', 'PUBLIC_STORY');
@@ -315,6 +436,36 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
       setFeedback(messageOf(uploadError));
     }
     if (imageInput.current) imageInput.current.value = '';
+  }
+
+  async function uploadCoverImage(file?: File) {
+    if (!file) return;
+    const data = new FormData();
+    data.append('file', file);
+    data.append('scope', 'PUBLIC_STORY');
+    try {
+      const result = await apiRequest<{ publicUrl: string }>('/media/upload', { method: 'POST', body: data });
+      setForm((current) => ({ ...current, coverImageUrl: result.data.publicUrl }));
+      setCoverPreviewError(false);
+      setFeedback('Cover photo uploaded. Save the publication to persist the image reference.');
+    } catch (uploadError) {
+      setFeedback(messageOf(uploadError));
+    }
+    if (coverInput.current) coverInput.current.value = '';
+  }
+
+  async function openHistory(record: CmsRecord) {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryEntries([]);
+    try {
+      const result = await apiRequest<PublicationHistoryEntry[]>(`${basePath}/${record.id}/history`);
+      setHistoryEntries(result.data || []);
+    } catch (historyError) {
+      setFeedback(messageOf(historyError));
+    } finally {
+      setHistoryLoading(false);
+    }
   }
 
   function transition(record: CmsRecord, status: CmsContentStatus, requiresNotes = false) {
@@ -338,22 +489,21 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
 
   const allowedTypes = coordinator
     ? CMS_CONTENT_TYPES.filter((type) => ['COMMUNITY_UPDATE', 'SUCCESS_STORY'].includes(type))
-    : CMS_CONTENT_TYPES;
+    : initialContentTypes || CMS_CONTENT_TYPES;
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      {!embedded && <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">HumanityBridge · Publishing</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Operations & programme management</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            {coordinator ? 'My content submissions' : 'Content studio'}
+            {coordinator ? 'My content submissions' : 'Content Production Studio'}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
             {coordinator ? 'Create a community update or success story and send it for editorial review.' : 'Create, review and publish public-facing content across the organisation.'}
           </p>
         </div>
-        <button type="button" onClick={startNew} className={buttonClass}><Plus className="h-4 w-4" /> New blank item</button>
-      </header>
+      </header>}
 
       {feedback && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-white/10 dark:bg-[#0D223D] dark:text-slate-200">{feedback}</div>}
 
@@ -361,10 +511,13 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
         <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D223D]">
           <div className="mb-5 flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{selectedId ? 'Edit content' : 'Create content'}</h2>
-              <p className="mt-1 text-xs text-slate-500">A blank editor with optional publishing details.</p>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{selectedId ? 'Edit publication' : 'Create a publication'}</h2>
+              <p className="mt-1 text-xs text-slate-500">Write first. Images and videos are optional.</p>
             </div>
-            {selectedId && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">{records.find((record) => record.id === selectedId)?.status || 'Draft'}</span>}
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedId && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">{records.find((record) => record.id === selectedId)?.status || 'Draft'}</span>}
+              <button type="button" onClick={startNew} className={buttonClass}><Plus className="h-4 w-4" /> New blank item</button>
+            </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -380,8 +533,8 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
             </label>
           </div>
           <label className="mt-4 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Title
-            <input required className={controlClass} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={200} />
+            Title (optional)
+            <input className={controlClass} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={200} />
           </label>
           <label className="mt-4 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
             Subtitle (optional)
@@ -397,17 +550,51 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
             <EditorContent editor={editor} />
           </div>
           <input ref={imageInput} className="hidden" type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => void uploadImage(event.target.files?.[0])} />
-          <button type="button" className={`${buttonClass} mt-3`} onClick={() => imageInput.current?.click()}><ImagePlus className="h-4 w-4" /> Upload and insert image</button>
+          <input ref={coverInput} className="hidden" type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => void uploadCoverImage(event.target.files?.[0])} />
+          <section className="mt-4 rounded-lg border border-slate-200 p-4 dark:border-white/10" aria-label="Publication media">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Photo or video (optional)</h3>
+                <p className="mt-1 text-xs text-slate-500">Add a cover photo by uploading it or pasting an image URL.</p>
+              </div>
+              <button type="button" className={buttonClass} onClick={() => coverInput.current?.click()}><ImagePlus className="h-4 w-4" /> Upload photo</button>
+            </div>
+            <label className="mt-3 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Image URL
+              <input
+                className={controlClass}
+                type="url"
+                inputMode="url"
+                placeholder="https://example.org/photo.jpg"
+                value={form.coverImageUrl}
+                onChange={(event) => {
+                  setCoverPreviewError(false);
+                  setForm({ ...form, coverImageUrl: event.target.value });
+                }}
+                maxLength={500}
+              />
+            </label>
+            {form.coverImageUrl && (coverPreviewError
+              ? <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-300">This image could not be previewed. Check the URL or choose another photo.</p>
+              : <img src={form.coverImageUrl} alt={form.coverAltText || 'Selected cover photo'} onError={() => setCoverPreviewError(true)} className="mt-3 max-h-52 w-full rounded-lg object-cover" />)}
+            <label className="mt-3 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Image description
+              <input className={controlClass} value={form.coverAltText} onChange={(event) => setForm({ ...form, coverAltText: event.target.value })} maxLength={255} placeholder="Briefly describe the photo" />
+            </label>
+            <label className="mt-3 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Video or source URL (optional)
+              <input className={controlClass} type="url" inputMode="url" value={form.externalUrl} onChange={(event) => setForm({ ...form, externalUrl: event.target.value })} maxLength={500} placeholder="https://youtube.com/..." />
+            </label>
+            {form.coverImageUrl && <button type="button" className={`${buttonClass} mt-3 text-rose-600`} onClick={() => setForm((current) => ({ ...current, coverImageUrl: '', coverAltText: '' }))}>Remove photo</button>}
+          </section>
 
           <details className="mt-5 rounded-lg border border-slate-200 p-4 dark:border-white/10">
-            <summary className="cursor-pointer text-sm font-semibold text-slate-800 dark:text-slate-200">Optional publication details</summary>
+            <summary className="cursor-pointer text-sm font-semibold text-slate-800 dark:text-slate-200">More options</summary>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Department<input className={controlClass} value={form.authorDepartment} onChange={(event) => setForm({ ...form, authorDepartment: event.target.value })} maxLength={160} /></label>
               <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Location<input className={controlClass} value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} maxLength={180} /></label>
-              <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Cover image URL<input className={controlClass} value={form.coverImageUrl} onChange={(event) => setForm({ ...form, coverImageUrl: event.target.value })} maxLength={500} /></label>
-              <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Image alternative text<input className={controlClass} value={form.coverAltText} onChange={(event) => setForm({ ...form, coverAltText: event.target.value })} maxLength={255} /></label>
               <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Tags (comma separated)<input className={controlClass} value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} /></label>
-              <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">External link<input className={controlClass} type="url" value={form.externalUrl} onChange={(event) => setForm({ ...form, externalUrl: event.target.value })} maxLength={500} /></label>
+              <button type="button" className={`${buttonClass} justify-self-start`} onClick={() => imageInput.current?.click()}><ImagePlus className="h-4 w-4" /> Insert image in text</button>
               {!coordinator && (
                 <>
                   <label className="space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">Schedule publication<input className={controlClass} type="datetime-local" value={form.scheduledAt} onChange={(event) => setForm({ ...form, scheduledAt: event.target.value })} /></label>
@@ -421,29 +608,54 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
           </details>
 
           <div className="mt-5 flex flex-wrap gap-2">
-            <button type="button" className={buttonClass} disabled={createOrUpdate.isPending || !form.title.trim()} onClick={() => createOrUpdate.mutate(false)}><Save className="h-4 w-4" /> Save draft</button>
+            <button type="button" className={buttonClass} disabled={createOrUpdate.isPending} onClick={() => createOrUpdate.mutate(false)}><Save className="h-4 w-4" /> Save Draft</button>
+            <button type="button" className={buttonClass} onClick={() => setPreviewOpen(true)}><Eye className="h-4 w-4" /> Preview</button>
+            {!coordinator && canPublish && <button type="button" className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending} onClick={() => void saveAndPublish()}><Send className="h-4 w-4" /> Publish Now</button>}
             {coordinator && <button type="button" className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || !form.title.trim()} onClick={() => createOrUpdate.mutate(true)}><Send className="h-4 w-4" /> Submit for review</button>}
           </div>
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D223D]">
           <div className="mb-4 flex items-center justify-between">
-            <div><h2 className="text-lg font-semibold text-slate-900 dark:text-white">Content queue</h2><p className="mt-1 text-xs text-slate-500">{records.length} saved item{records.length === 1 ? '' : 's'}</p></div>
+            <div><h2 className="text-lg font-semibold text-slate-900 dark:text-white">Unified publishing queue</h2><p className="mt-1 text-xs text-slate-500">{totalRecords.toLocaleString()} matching item{totalRecords === 1 ? '' : 's'}</p></div>
             <button type="button" title="Refresh content" className={buttonClass} onClick={() => void queryClient.invalidateQueries({ queryKey })}>Refresh</button>
           </div>
+          {!coordinator && <>
+            <div className="mb-4 grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Search by reference or title<input className={controlClass} value={listFilters.q} onChange={(event) => setListFilters((current) => ({ ...current, q: event.target.value, page: 1 }))} placeholder="HBS-2026-000001 or title" /></label>
+              <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Content type<select className={controlClass} value={listFilters.type} onChange={(event) => setListFilters((current) => ({ ...current, type: event.target.value as CmsContentType | 'ALL', page: 1 }))}><option value="ALL">All types</option>{allowedTypes.map((type) => <option key={type} value={type}>{CMS_CONTENT_SECTIONS[type].label}</option>)}</select></label>
+              <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Publication status<select className={controlClass} value={listFilters.status} onChange={(event) => setListFilters((current) => ({ ...current, status: event.target.value, page: 1 }))}><option value="ALL">All statuses</option>{CMS_CONTENT_STATUSES.map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}</select></label>
+              <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Created from<input className={controlClass} type="date" value={listFilters.dateFrom} onChange={(event) => setListFilters((current) => ({ ...current, dateFrom: event.target.value, page: 1 }))} /></label>
+              <label className="space-y-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Created to<input className={controlClass} type="date" value={listFilters.dateTo} onChange={(event) => setListFilters((current) => ({ ...current, dateTo: event.target.value, page: 1 }))} /></label>
+            </div>
+            <div className="mb-4 grid grid-cols-2 gap-2 xl:grid-cols-4" aria-label="Content status totals">{['PUBLISHED','DRAFT','PENDING_REVIEW','SCHEDULED','ARCHIVED'].map((status) => <button type="button" key={status} onClick={() => setListFilters((current) => ({ ...current, status, page: 1 }))} className="rounded-lg border border-slate-200 p-3 text-left dark:border-white/10"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">{status.replaceAll('_', ' ')}</span><span className="mt-1 block text-lg font-semibold tabular-nums">{(statusCounts[status] || 0).toLocaleString()}</span></button>)}</div>
+          </>}
           {isLoading ? <p className="py-8 text-center text-sm text-slate-500">Loading content…</p> :
             isError ? <p role="alert" className="py-8 text-center text-sm text-rose-600">{messageOf(error)}</p> :
               records.length === 0 ? <p className="rounded-lg bg-slate-50 px-4 py-8 text-center text-sm text-slate-500 dark:bg-white/5">No content has been created yet.</p> :
                 <ul className="space-y-3">
                   {records.map((record) => {
-                    const notesRequired = ['PENDING_REVIEW', 'APPROVED'].includes(record.status);
+                    const notesRequired = ['PENDING_REVIEW', 'APPROVED', 'PUBLISHED'].includes(record.status);
                     return (
                       <li key={record.id} className={`rounded-lg border p-3 ${selectedId === record.id ? 'border-slate-500 bg-slate-50 dark:bg-white/5' : 'border-slate-200 dark:border-white/10'}`}>
                         <button type="button" className="block w-full text-left" onClick={() => editRecord(record)}>
                           <span className="flex items-start justify-between gap-2">
                             <span className="min-w-0">
                               <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">{record.title}</span>
-                              <span className="mt-1 block text-[11px] text-slate-500">{CMS_CONTENT_SECTIONS[record.type].label} · Updated {new Date(record.updatedAt).toLocaleDateString()}</span>
+                              <span className="mt-1 block text-[11px] text-slate-500">
+                                {record.publicationReference && <span className="mr-2 font-semibold tabular-nums">{record.publicationReference}</span>}
+                                {CMS_CONTENT_SECTIONS[record.type].label}
+                                {formatContentTimestamp(record.createdAt) && ` · Created ${formatContentTimestamp(record.createdAt)}`}
+                                {record.authorName && ` by ${record.authorName}`}
+                                {formatContentTimestamp(record.updatedAt) && ` · Updated ${formatContentTimestamp(record.updatedAt)}`}
+                                {record.publishedAt && formatContentTimestamp(record.publishedAt) && ` · Published ${formatContentTimestamp(record.publishedAt)}`}
+                              </span>
+                              {record.wasEdited && (
+                                <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-800 dark:text-cyan-300">
+                                  Edited{record.lastEditorName ? ` by ${record.lastEditorName}` : ''}
+                                  {formatContentTimestamp(record.lastEditedAt) && ` · ${formatContentTimestamp(record.lastEditedAt)}`}
+                                </span>
+                              )}
                             </span>
                             <span className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600 dark:bg-white/10 dark:text-slate-300">{record.status.replace('_', ' ')}</span>
                           </span>
@@ -460,17 +672,28 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
                               />
                             )}
                             <div className="mt-2 flex flex-wrap gap-2">
+                              <button type="button" className={buttonClass} onClick={() => editRecord(record)}>View / Edit</button>
+                              <button type="button" className={buttonClass} onClick={() => void openHistory(record)}>History</button>
+                              <button type="button" className={buttonClass} onClick={() => duplicateMutation.mutate(record.id)} disabled={duplicateMutation.isPending}>Duplicate draft</button>
+                              {['APPROVED', 'SCHEDULED', 'PUBLISHED', 'REJECTED'].includes(record.status) && <button type="button" className={buttonClass} onClick={() => {
+                                if (window.confirm(`Archive “${record.title}”? It can be restored to draft later.`)) transition(record, 'ARCHIVED');
+                              }}>Archive</button>}
+                              {record.status === 'ARCHIVED' && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Restore to draft</button>}
                               {record.status === 'DRAFT' && <button type="button" className={buttonClass} onClick={() => transition(record, 'PENDING_REVIEW')}><Send className="h-3.5 w-3.5" /> Submit review</button>}
                               {record.status === 'PENDING_REVIEW' && canPublish && <>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}><Check className="h-3.5 w-3.5" /> Approve</button>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'REJECTED', true)}>Reject</button>
                               </>}
+                              {['PENDING_REVIEW', 'APPROVED'].includes(record.status) && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Return to draft</button>}
                               {record.status === 'APPROVED' && canPublish && <>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish</button>
+                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Show on public site</button>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'SCHEDULED')}>Schedule</button>
                               </>}
-                              {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish now</button>}
-                              {record.status === 'PUBLISHED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED')}>Unpublish</button>}
+                              {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Show on public site now</button>}
+                              {record.status === 'PUBLISHED' && canPublish && <>
+                                <a className={buttonClass} href={`/${CMS_CONTENT_SECTIONS[record.type].path}/${record.slug}`} target="_blank" rel="noopener noreferrer">View public page</a>
+                                <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}>Hide from public site</button>
+                              </>}
                               {['DRAFT', 'REJECTED', 'ARCHIVED'].includes(record.status) && <button type="button" className={`${buttonClass} text-rose-600`} onClick={() => {
                                 if (window.confirm(`Delete “${record.title}” from the content workspace?`)) deleteMutation.mutate(record.id);
                               }}>Delete</button>}
@@ -481,9 +704,40 @@ export function ContentStudioPanel({ mode = 'admin' }: { mode?: 'admin' | 'coord
                     );
                   })}
                 </ul>}
+          {!coordinator && !isLoading && !isError && <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-xs dark:border-white/10"><span>Page {listFilters.page} of {pageCount}</span><div className="flex gap-2"><button type="button" className={buttonClass} disabled={listFilters.page <= 1} onClick={() => setListFilters((current) => ({ ...current, page: current.page - 1 }))}>Previous</button><button type="button" className={buttonClass} disabled={listFilters.page >= pageCount} onClick={() => setListFilters((current) => ({ ...current, page: current.page + 1 }))}>Next</button></div></div>}
           {!coordinator && <p className="mt-4 border-t border-slate-200 pt-4 text-xs leading-5 text-slate-500 dark:border-white/10">Approval and publication actions are available only to accounts with publishing permission. Every decision is recorded in the audit trail.</p>}
         </section>
       </div>
+      {historyOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-3 sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="publication-history-title" className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#0D223D] sm:p-8">
+          <div className="mb-5 flex items-start justify-between gap-4">
+            <div><p className="text-xs font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">Accountability record</p><h2 id="publication-history-title" className="mt-2 text-xl font-bold">Publication history</h2></div>
+            <button type="button" className={buttonClass} onClick={() => setHistoryOpen(false)}>Close</button>
+          </div>
+          {historyLoading ? <p className="py-8 text-center text-sm text-slate-500">Loading history…</p> :
+            historyEntries.length === 0 ? <p className="rounded-lg bg-slate-50 p-6 text-center text-sm text-slate-500 dark:bg-white/5">No recorded publication activity.</p> :
+              <ol className="space-y-3">
+                {historyEntries.map((entry) => (
+                  <li key={entry.id} className="rounded-lg border border-slate-200 p-4 dark:border-white/10">
+                    <div className="flex flex-wrap items-start justify-between gap-2"><strong className="text-sm">{entry.action.replaceAll('_', ' ')}</strong><time className="text-xs text-slate-500" dateTime={entry.createdAt}>{formatContentTimestamp(entry.createdAt)}</time></div>
+                    <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">{entry.actorName || 'System'}{entry.actorRole ? ` · ${entry.actorRole}` : ''}</p>
+                    {typeof entry.details.snapshot === 'object' && entry.details.snapshot !== null && <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs dark:bg-white/5"><strong>{String((entry.details.snapshot as Record<string, unknown>).title || 'Saved version')}</strong><p className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-600 dark:text-slate-300">{String((entry.details.snapshot as Record<string, unknown>).summary || '')}</p></div>}
+                  </li>
+                ))}
+              </ol>}
+        </section>
+      </div>}
+      {previewOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/70 p-3 sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPreviewOpen(false); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="cms-content-preview-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#0D223D] sm:p-8">
+          <div className="mb-5 flex items-start justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">Public preview · {CMS_CONTENT_SECTIONS[form.type].label}</p><h2 id="cms-content-preview-title" className="mt-2 text-2xl font-bold">{form.title}</h2></div><button type="button" className={buttonClass} onClick={() => setPreviewOpen(false)}>Close</button></div>
+          {form.coverImageUrl && <img src={form.coverImageUrl} alt={form.coverAltText || ''} className="mb-5 max-h-[26rem] w-full rounded-xl object-cover" />}
+          {form.summary && <p className="mb-5 text-lg leading-7 text-slate-600 dark:text-slate-300">{form.summary}</p>}
+          {form.externalUrl && getYouTubeEmbedUrl(form.externalUrl) && <div className="mb-5 aspect-video overflow-hidden rounded-xl bg-slate-950"><iframe title={`${form.title} video`} src={getYouTubeEmbedUrl(form.externalUrl)!} className="h-full w-full" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" loading="lazy" sandbox="allow-scripts allow-same-origin allow-presentation" allowFullScreen /></div>}
+          {form.externalUrl && getYouTubeEmbedUrl(form.externalUrl) && <a href={form.externalUrl} target="_blank" rel="noopener noreferrer" className="mb-5 inline-flex items-center gap-2 text-sm font-semibold underline underline-offset-2">Watch on YouTube</a>}
+          <div className="whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-100">{editor?.getText() || 'Add content to see a preview.'}</div>
+          <p className="mt-6 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-white/10">This preview is private and does not publish the draft.</p>
+        </section>
+      </div>}
     </div>
   );
 }

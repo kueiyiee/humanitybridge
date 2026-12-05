@@ -7,12 +7,15 @@ export function matchesConfiguredOrigin(
   originHeader: string | undefined,
   refererHeader: string | undefined,
   configuredAppUrl: string,
+  requestOrigin?: string,
 ): boolean {
   const candidate = originHeader || refererHeader;
   if (!candidate) return true;
 
   try {
-    return new URL(candidate).origin === new URL(configuredAppUrl).origin;
+    const candidateOrigin = new URL(candidate).origin;
+    return candidateOrigin === new URL(configuredAppUrl).origin ||
+      (requestOrigin !== undefined && candidateOrigin === new URL(requestOrigin).origin);
   } catch {
     return false;
   }

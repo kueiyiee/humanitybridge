@@ -27,7 +27,7 @@ router.post('/donations', asyncHandler(async (_req, _res) => {
 
 // Step 2: Trusted HMAC-signed, idempotent payment provider webhook callback.
 router.post('/donations/webhook', asyncHandler(async (_req, _res) => {
-  throw new AppError(410, 'Payment webhooks are disabled because HumanityBridge does not process online payments.');
+  throw new AppError(410, 'Payment webhooks are disabled because HumanityBridge SS does not process online payments.');
 }));
 
 // Sandbox simulator trigger: signs a genuine webhook event and dispatches through the exact webhook verifier
