@@ -11,7 +11,11 @@ import {
   FileCheck2,
   FilePlus2,
   Files,
+  Globe,
   History,
+  Mail,
+  MapPin,
+  Phone,
   LoaderCircle,
   LockKeyhole,
   RefreshCw,
@@ -228,6 +232,19 @@ export function AdminDocumentCentre() {
     queryKey: ['admin-document-organisation'],
     queryFn: () => apiRequest<OrganisationProfile | null>('/admin/documents/organisation'),
   });
+  const siteContactQuery = useQuery({
+    queryKey: ['admin-document-site-contact'],
+    queryFn: () => apiRequest<{
+      content: {
+        footer: {
+          officeRegion: string;
+          telephone: string;
+          website: string;
+          contactEmail: string;
+        };
+      };
+    }>('/admin/site-content'),
+  });
   const signatoriesQuery = useQuery({
     queryKey: ['admin-document-signatories'],
     queryFn: () => apiRequest<Signatory[]>('/admin/documents/signatories'),
@@ -279,6 +296,7 @@ export function AdminDocumentCentre() {
     [templates, documentDraft.documentTypeId],
   );
   const currentProfile = profileQuery.data?.data;
+  const publicContact = siteContactQuery.data?.data.content.footer;
   const setupQueries = [typesQuery, templatesQuery, profileQuery, signatoriesQuery];
   const setupDataPending = setupQueries.some((query) => query.isPending);
   const setupDataError = setupQueries.some((query) => query.isError);
@@ -398,6 +416,31 @@ export function AdminDocumentCentre() {
         Object.entries(profileDraft).map(([key, value]) => [key, value?.trim() || null]),
       )),
     })));
+  };
+
+  const importPublicContact = () => {
+    const contact = publicContact;
+    if (!contact) {
+      setFeedback({ type: 'error', text: 'Website contact details are not available. Open Website Governance and save the organisation contact section first.' });
+      return;
+    }
+    const hasExistingContact = Boolean(
+      profileDraft.registeredAddress?.trim() ||
+      profileDraft.telephone?.trim() ||
+      profileDraft.email?.trim() ||
+      profileDraft.website?.trim()
+    );
+    if (hasExistingContact && !window.confirm('Import website contact details into the document profile? Existing address, telephone, email and website values will be replaced where the website has a value.')) {
+      return;
+    }
+    setProfileDraft((current) => ({
+      ...current,
+      registeredAddress: contact.officeRegion?.trim() || current.registeredAddress,
+      telephone: contact.telephone?.trim() || current.telephone,
+      email: contact.contactEmail?.trim() || current.email,
+      website: contact.website?.trim() || current.website,
+    }));
+    setFeedback({ type: 'success', text: 'Website contact details imported into this draft. Review the values and save the official profile to apply them to future documents.' });
   };
 
   const saveSignatory = (event: React.FormEvent) => {
@@ -538,7 +581,7 @@ export function AdminDocumentCentre() {
         <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div className="max-w-3xl">
             <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Governance · Registry · Verification</p>
-            <h1 className="font-editorial text-3xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-4xl">Document Repository</h1>
+            <h1 className="font-editorial text-3xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-4xl">Document Centre</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-300">Create, approve, issue and verify controlled organisational documents through one accountable registry.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -552,7 +595,7 @@ export function AdminDocumentCentre() {
         </div>
       </header>
 
-      <nav aria-label="Document Repository sections" className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-2 dark:border-white/10 dark:bg-black/20">
+      <nav aria-label="Document Centre sections" className="flex gap-2 overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/70 p-2 dark:border-white/10 dark:bg-black/20">
         {SECTIONS.map((item) => (
           <button
             key={item.id}
@@ -972,8 +1015,34 @@ export function AdminDocumentCentre() {
       {section === 'organisation' && (
         <div className="grid items-start gap-5 xl:grid-cols-[1.1fr_0.9fr]">
           <Panel>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Official organisation profile</h2>
-            <p className="mb-5 mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">These details are printed on issued documents. The official legal name is required before previews or issuance are enabled.</p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">Document identity</p>
+                <h2 className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">Official organisation profile</h2>
+                <p className="mt-1 max-w-xl text-xs leading-5 text-slate-500 dark:text-slate-400">These details are printed on newly issued documents and preserved in each document’s organisation snapshot.</p>
+              </div>
+              <button type="button" className={buttonClass} onClick={importPublicContact} disabled={siteContactQuery.isPending || siteContactQuery.isError}>
+                <RefreshCw className="h-4 w-4" /> {siteContactQuery.isPending ? 'Loading contact…' : 'Import website contact'}
+              </button>
+            </div>
+            <div className="my-5 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                <Building2 className="h-4 w-4" /> Website contact source
+              </div>
+              {siteContactQuery.isError ? (
+                <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-300">Website contact details could not be loaded. You can still enter the document profile manually.</p>
+              ) : siteContactQuery.isPending ? (
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Loading the current public contact configuration…</p>
+              ) : (
+                <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+                  <p className="flex min-w-0 items-start gap-2 text-slate-600 dark:text-slate-300"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{publicContact?.officeRegion || 'No public office / location configured'}</span></p>
+                  <p className="flex min-w-0 items-start gap-2 text-slate-600 dark:text-slate-300"><Phone className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span>{publicContact?.telephone || 'No public telephone configured'}</span></p>
+                  <p className="flex min-w-0 items-start gap-2 text-slate-600 dark:text-slate-300"><Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span className="break-all">{publicContact?.contactEmail || 'No public email configured'}</span></p>
+                  <p className="flex min-w-0 items-start gap-2 text-slate-600 dark:text-slate-300"><Globe className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span className="break-all">{publicContact?.website || 'No public website configured'}</span></p>
+                </div>
+              )}
+              <p className="mt-3 text-[11px] leading-5 text-slate-500 dark:text-slate-400">Import copies the configured public contact values into this document profile. It does not publish private details or change previously issued documents.</p>
+            </div>
             {profileQuery.isError && <p role="alert" className="mb-4 text-sm text-rose-600">{messageOf(profileQuery.error)}</p>}
             <form className="space-y-4" onSubmit={saveProfile}>
               <Field label="Official legal name">

@@ -428,8 +428,12 @@ export function AdminSiteContentPanel() {
             <Field label="Organisation summary" value={form.footer.description} maxLength={400} multiline
               onChange={(description) => updateSection('footer', { ...form.footer, description })} />
           </div>
-          <Field label="Office/region" value={form.footer.officeRegion} maxLength={180}
+          <Field label="Office / location" value={form.footer.officeRegion} maxLength={180}
             onChange={(officeRegion) => updateSection('footer', { ...form.footer, officeRegion })} />
+          <Field label="Public telephone" value={form.footer.telephone} maxLength={80} type="tel"
+            onChange={(telephone) => updateSection('footer', { ...form.footer, telephone })} />
+          <Field label="Official website" value={form.footer.website} maxLength={255} type="url"
+            onChange={(website) => updateSection('footer', { ...form.footer, website })} />
           <Field label="Public contact email" value={form.footer.contactEmail} maxLength={254} type="email"
             onChange={(contactEmail) => updateSection('footer', { ...form.footer, contactEmail })} />
           <Field label="Safeguarding email" value={form.footer.safeguardingEmail} maxLength={254} type="email"

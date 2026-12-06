@@ -21,9 +21,19 @@ export function PublicFooter({ siteContent }: { siteContent: PublicSiteContentRe
             </p>
             <div className="mt-5 space-y-1.5 text-xs leading-5 text-[#bdcbbf]">
               {footer?.officeRegion && <p>{footer.officeRegion}</p>}
+              {footer?.telephone && (
+                <a className="block underline decoration-white/30 underline-offset-2 hover:text-white" href={`tel:${footer.telephone.replace(/[^+\d]/g, '')}`}>
+                  {footer.telephone}
+                </a>
+              )}
               {footer?.contactEmail && (
                 <a className="block underline decoration-white/30 underline-offset-2 hover:text-white" href={`mailto:${footer.contactEmail}`}>
                   {footer.contactEmail}
+                </a>
+              )}
+              {footer?.website && (
+                <a className="block underline decoration-white/30 underline-offset-2 hover:text-white" href={footer.website} target="_blank" rel="noreferrer">
+                  {footer.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}
                 </a>
               )}
               {footer?.safeguardingEmail && (

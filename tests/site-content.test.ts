@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { eq } from 'drizzle-orm';
-import type { PublicSiteContent } from '../packages/shared/siteContent';
+import { DEFAULT_PUBLIC_SITE_CONTENT, publicSiteContentSchema, type PublicSiteContent } from '../packages/shared/siteContent';
 
 class CookieJar {
   private readonly cookies = new Map<string, string>();
@@ -27,6 +27,16 @@ class CookieJar {
 }
 
 async function runSiteContentIntegration() {
+  const legacyFooter = { ...DEFAULT_PUBLIC_SITE_CONTENT.footer } as Record<string, unknown>;
+  delete legacyFooter.telephone;
+  delete legacyFooter.website;
+  const parsedLegacyContent = publicSiteContentSchema.parse({
+    ...DEFAULT_PUBLIC_SITE_CONTENT,
+    footer: legacyFooter,
+  });
+  assert.equal(parsedLegacyContent.footer.telephone, '', 'Existing saved content defaults the newly added telephone field');
+  assert.equal(parsedLegacyContent.footer.website, '', 'Existing saved content defaults the newly added website field');
+
   const testDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'humanitybridge-site-content-'));
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = '';
@@ -125,6 +135,13 @@ async function runSiteContentIntegration() {
         imageMediaId: firstImage.data.id,
         imageAltText: 'Community members planning a local response together',
       },
+      footer: {
+        ...contentResult.data.content.footer,
+        officeRegion: 'Juba, South Sudan',
+        telephone: '+211 900 000 000',
+        website: 'https://example.org',
+        contactEmail: 'contact@example.org',
+      },
     };
     const saveFirst = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
       method: 'PUT',
@@ -135,9 +152,13 @@ async function runSiteContentIntegration() {
 
     const publicAfterSave = await fetch(`${baseUrl}/api/v1/public/overview`);
     const updated = await publicAfterSave.json() as {
-      data: { siteContent: { hero: { headline: string; imageUrl: string | null } } };
+      data: { siteContent: { hero: { headline: string; imageUrl: string | null }; footer: { officeRegion: string; telephone: string; website: string; contactEmail: string } } };
     };
     assert.equal(updated.data.siteContent.hero.headline, 'A database-managed homepage headline');
+    assert.equal(updated.data.siteContent.footer.officeRegion, 'Juba, South Sudan');
+    assert.equal(updated.data.siteContent.footer.telephone, '+211 900 000 000');
+    assert.equal(updated.data.siteContent.footer.website, 'https://example.org');
+    assert.equal(updated.data.siteContent.footer.contactEmail, 'contact@example.org');
     assert.equal(updated.data.siteContent.hero.imageUrl, firstImage.data.publicUrl);
     assert.equal((await fetch(new URL(firstImage.data.publicUrl, baseUrl))).status, 200);
 
