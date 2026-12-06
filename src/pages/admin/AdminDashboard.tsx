@@ -305,7 +305,7 @@ export function AdminDashboard() {
       {activeCentreModule === 'outreach' && <AdminOutreachAndNewsPanel />}
       {activeCentreModule === 'safeguarding' && <AdminSafeguardingAndSettingsPanel mode="safeguarding" />}
       {activeCentreModule === 'documents' && (
-        <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Loading Document Repository…</div>}>
+        <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Loading Document Centre…</div>}>
           <AdminDocumentCentre />
         </Suspense>
       )}
