@@ -908,7 +908,7 @@ export function AdminDocumentCentre() {
             onIssue={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/issue`, { method: 'POST' }))}
             onApprove={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/approve`, { method: 'POST' }))}
             onRevoke={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/revoke`, { method: 'POST', body: JSON.stringify({ reason: revokeReason }) }))}
-            onArchive={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/archive`, { method: 'POST', body: JSON.stringify({ reason: 'Archived from the Document Repository registry.' }) }))}
+            onArchive={(id) => void runAction(() => apiRequest(`/admin/documents/records/${id}/archive`, { method: 'POST', body: JSON.stringify({ reason: 'Archived from the Document Centre registry.' }) }))}
             onReissue={(id, typeId) => {
               const template = templates.find((item) => item.documentTypeId === typeId && item.isActive);
               if (!template) {
