@@ -9,6 +9,7 @@ import {
 import { db, schema, nowUtc, toDatabaseTimestamp } from '../database/index';
 import { requireAuth, requirePermission, type AuthenticatedRequest } from '../middleware/auth';
 import { AppError, asyncHandler } from '../middleware/errorHandler';
+import { nextCmsReference, saveContentVersion } from '../repositories/contentRepository';
 
 const adminRoutes = Router();
 const coordinatorRoutes = Router();
@@ -17,12 +18,10 @@ const publicRoutes = Router();
 import {
   contentValues,
   hasWrittenContent,
-  nextCmsReference,
   parseId,
   parseInput,
   publicVisibility,
   recordToApi,
-  saveContentVersion,
   toSlug,
   writeContentAudit,
 } from '../modules/content/content.model';
