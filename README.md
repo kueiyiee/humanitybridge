@@ -24,7 +24,7 @@ The platform provides a structured way to register people in need, document thei
 
 ### Motion and accessibility
 
-The shared motion primitives live in `src/components/motion/MotionPrimitives.tsx` and use the existing Motion package. Use `PageTransition` for route or workspace changes, `MotionReveal` for meaningful content reveals, and `AnimatedNumber` only for real numeric data. Keep movement limited to opacity and small transforms, and ensure new animation behavior respects `prefers-reduced-motion`; lightweight sidebar, drawer, and chart transitions remain CSS/component-level.
+The shared motion primitives live in `frontend/src/components/motion/MotionPrimitives.tsx` and use the existing Motion package. Use `PageTransition` for route or workspace changes, `MotionReveal` for meaningful content reveals, and `AnimatedNumber` only for real numeric data. Keep movement limited to opacity and small transforms, and ensure new animation behavior respects `prefers-reduced-motion`; lightweight sidebar, drawer, and chart transitions remain CSS/component-level.
 
 ## Access Model
 
