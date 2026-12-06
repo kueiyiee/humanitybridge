@@ -20,12 +20,11 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "frontend/*"
+        "./frontend/*"
       ]
     },
     "allowImportingTsExtensions": true,
-    "noEmit": true,
-    "baseUrl": "."
+    "noEmit": true
   },
   "exclude": [
     "node_modules",
