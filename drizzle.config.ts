@@ -7,8 +7,8 @@ if (!databaseUrl?.startsWith('mysql://')) {
 }
 
 export default defineConfig({
-  schema: './src/db/schema/mysql/index.ts',
-  out: './database/migrations',
+  schema: './backend/src/database/schemas/mysql/index.ts',
+  out: './backend/src/database/migrations',
   dialect: 'mysql',
   dbCredentials: { url: databaseUrl },
   verbose: true,

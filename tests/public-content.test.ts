@@ -22,9 +22,9 @@ async function runPublicContentIntegration() {
   process.env.SEED_COORDINATOR_PASSWORD = 'Coordinator#2026';
 
   const [{ createApiApp }, { seedIfEmpty }, { closeDb, db, schema }] = await Promise.all([
-    import('../src/server/app'),
-    import('../database/seeds/seed'),
-    import('../src/db/index'),
+    import('../backend/src/app/app'),
+    import('../backend/src/database/seeds/seed'),
+    import('../backend/src/database/index'),
   ]);
   const server = createApiApp().listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));

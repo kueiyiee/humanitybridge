@@ -5,7 +5,7 @@ import {
   publicCommunityCommentSchema,
   publicSupportContributionSchema,
   supportContributionReviewSchema,
-} from '../packages/shared/validation';
+} from '../packages/shared/validation/index';
 
 test('external support requires a valid transfer record and published target identifier', () => {
   const valid = publicSupportContributionSchema.safeParse({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getYouTubeEmbedUrl, getYouTubeVideoId } from '../src/utils/youtube';
+import { getYouTubeEmbedUrl, getYouTubeVideoId } from '../frontend/src/app/utils/youtube';
 
 const videoId = 'dQw4w9WgXcQ';
 

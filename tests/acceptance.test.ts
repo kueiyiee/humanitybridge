@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createApiApp } from '../src/server/app';
-import { seedIfEmpty } from '../database/seeds/seed';
-import { env } from '../src/server/config/env';
-import { closeDb } from '../src/db/index';
-import { db, schema } from '../src/db/index';
+import { createApiApp } from '../backend/src/app/app';
+import { seedIfEmpty } from '../backend/src/database/seeds/seed';
+import { env } from '../backend/src/config/env';
+import { closeDb } from '../backend/src/database/index';
+import { db, schema } from '../backend/src/database/index';
 import { eq } from 'drizzle-orm';
-import { invalidateImpactSummaryCache } from '../src/server/services/impactReporting';
+import { invalidateImpactSummaryCache } from '../backend/src/services/impactReporting';
 
 class CookieJar {
   private cookies = new Map<string, string>();

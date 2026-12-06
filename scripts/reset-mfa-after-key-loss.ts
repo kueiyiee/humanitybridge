@@ -1,12 +1,12 @@
 import 'dotenv/config';
 import { eq } from 'drizzle-orm';
-import { closeDb, db, schema, nowUtc } from '../src/db/index';
+import { closeDb, db, schema, nowUtc } from '../backend/src/database/index';
 import {
   decryptMfaSecret,
   encryptMfaSecret,
   generateTotpSecret,
   MfaSecretAuthenticationError,
-} from '../src/server/utils/crypto';
+} from '../backend/src/utils/crypto';
 
 function getUserId(): number {
   const index = process.argv.indexOf('--user-id');

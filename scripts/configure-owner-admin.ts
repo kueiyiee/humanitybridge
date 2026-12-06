@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import { and, eq, isNull } from 'drizzle-orm';
-import { closeDb, db, nowUtc, schema } from '../src/db/index';
-import { hashPasswordArgon2id } from '../src/server/utils/crypto';
-import { DASHBOARD_ROLES } from '../packages/shared/types';
+import { closeDb, db, nowUtc, schema } from '../backend/src/database/index';
+import { hashPasswordArgon2id } from '../backend/src/utils/crypto';
+import { DASHBOARD_ROLES } from '../packages/shared/types/index';
 
 const ownerEmail = 'Admin@humanitybridge.org'.toLowerCase();
 
