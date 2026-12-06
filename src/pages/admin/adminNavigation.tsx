@@ -44,7 +44,7 @@ const PEOPLE_MODULES: DashboardNavItem[] = [
 
 const GOVERNANCE_MODULES: DashboardNavItem[] = [
   { id: 'safeguarding', label: 'Safeguarding & Privacy', icon: <ShieldAlert className="h-4 w-4" />, permission: 'admin:safeguarding:manage' },
-  { id: 'documents', label: 'Document Repository', icon: <Files className="h-4 w-4" />, permission: 'admin:documents:manage' },
+  { id: 'documents', label: 'Document Centre', icon: <Files className="h-4 w-4" />, permission: 'admin:documents:manage' },
   { id: 'audit', label: 'Audit & Accountability', icon: <ShieldAlert className="h-4 w-4" />, permission: 'admin:audit:read' },
   { id: 'security', label: 'Security & Multi-Factor Authentication', icon: <ShieldAlert className="h-4 w-4" />, permission: 'admin:settings:manage' },
 ];
