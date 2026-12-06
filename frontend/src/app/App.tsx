@@ -34,10 +34,10 @@ const PrivacyPolicyPage = lazy(() => import('../features/public-content/pages/Po
 const SafeguardingPolicyPage = lazy(() => import('../features/public-content/pages/PolicyPages').then((m) => ({ default: m.SafeguardingPolicyPage })));
 const TermsPage = lazy(() => import('../features/public-content/pages/PolicyPages').then((m) => ({ default: m.TermsPage })));
 const TransparencyPolicyPage = lazy(() => import('../features/public-content/pages/PolicyPages').then((m) => ({ default: m.TransparencyPolicyPage })));
-const ForgotPasswordPage = lazy(() => import('../features/public-content/pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
-const LoginPage = lazy(() => import('../features/public-content/pages/AuthPages').then((m) => ({ default: m.LoginPage })));
-const ResetPasswordPage = lazy(() => import('../features/public-content/pages/AuthPages').then((m) => ({ default: m.ResetPasswordPage })));
-const VerifyEmailPage = lazy(() => import('../features/public-content/pages/AuthPages').then((m) => ({ default: m.VerifyEmailPage })));
+const ForgotPasswordPage = lazy(() => import('../features/authentication/pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
+const LoginPage = lazy(() => import('../features/authentication/pages/AuthPages').then((m) => ({ default: m.LoginPage })));
+const ResetPasswordPage = lazy(() => import('../features/authentication/pages/AuthPages').then((m) => ({ default: m.ResetPasswordPage })));
+const VerifyEmailPage = lazy(() => import('../features/authentication/pages/AuthPages').then((m) => ({ default: m.VerifyEmailPage })));
 const CmsContentDetailPage = lazy(() => import('../features/public-content/pages/CmsPublicPages').then((m) => ({ default: m.CmsContentDetailPage })));
 const CmsContentListingPage = lazy(() => import('../features/public-content/pages/CmsPublicPages').then((m) => ({ default: m.CmsContentListingPage })));
 
