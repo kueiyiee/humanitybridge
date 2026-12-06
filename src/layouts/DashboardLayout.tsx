@@ -8,7 +8,6 @@ import {
   ChevronsRight,
   Ellipsis,
   LogOut,
-  Menu,
   Moon,
   ShieldAlert,
   ShieldCheck,
@@ -79,7 +78,7 @@ export function DashboardLayout({
   const navigate = useNavigate();
   const [mobileNavigationOpen, setMobileNavigationOpen] = React.useState(false);
   const mobileCloseButtonRef = React.useRef<HTMLButtonElement>(null);
-  const mobileNavTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const mobileMoreButtonRef = React.useRef<HTMLButtonElement>(null);
   const mobileSidebarRef = React.useRef<HTMLElement>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(getInitialSidebarState);
   const visibleNavItems = navItems.filter((item) => canAccessDashboardItem(item, permissions));
@@ -145,7 +144,7 @@ export function DashboardLayout({
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      mobileNavTriggerRef.current?.focus();
+      mobileMoreButtonRef.current?.focus();
     };
   }, [mobileNavigationOpen]);
 
@@ -226,7 +225,7 @@ export function DashboardLayout({
         />
       )}
 
-      <aside ref={mobileSidebarRef} className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`} role={mobileNavigationOpen ? 'dialog' : undefined} aria-modal={mobileNavigationOpen ? true : undefined}>
+      <aside id="hb-workspace-navigation" ref={mobileSidebarRef} className={`hb-console-sidebar ${mobileNavigationOpen ? 'is-mobile-open' : ''}`} aria-label={`${title} sidebar`} role={mobileNavigationOpen ? 'dialog' : undefined} aria-modal={mobileNavigationOpen ? true : undefined}>
         <div className="hb-sidebar-brand">
           <Link to="/" aria-label="HumanityBridge SS home" className="hb-sidebar-logo">
             <BrandLogo className="h-[55px] w-[165px]" />
@@ -275,17 +274,6 @@ export function DashboardLayout({
       <div className="hb-console-main">
         <header className="hb-topbar hb-console-topbar">
           <div className="hb-topbar-inner">
-            <button
-              type="button"
-              className="hb-mobile-nav-trigger"
-              ref={mobileNavTriggerRef}
-              aria-label="Open navigation"
-              aria-expanded={mobileNavigationOpen}
-              onClick={() => setMobileNavigationOpen(true)}
-            >
-              <Menu className="h-5 w-5" aria-hidden="true" />
-            </button>
-
             <div className="hb-topbar-breadcrumb">
               <span>{title}</span>
               <ChevronDown className="h-3 w-3 -rotate-90" aria-hidden="true" />
@@ -375,7 +363,15 @@ export function DashboardLayout({
             <span>{item.label}</span>
           </button>
         ))}
-        <button type="button" onClick={() => setMobileNavigationOpen(true)} aria-label="Open all workspace sections">
+        <button
+          ref={mobileMoreButtonRef}
+          type="button"
+          onClick={() => setMobileNavigationOpen(true)}
+          aria-label="Open all workspace sections"
+          aria-haspopup="dialog"
+          aria-expanded={mobileNavigationOpen}
+          aria-controls="hb-workspace-navigation"
+        >
           <span aria-hidden="true"><Ellipsis className="h-4 w-4" /></span>
           <span>More</span>
         </button>
