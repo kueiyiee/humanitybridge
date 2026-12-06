@@ -88,8 +88,8 @@ export const publicSiteContentSchema = z.object({
   footer: z.object({
     description: z.string().trim().min(1).max(400),
     officeRegion: z.string().trim().max(180),
-    telephone: z.string().trim().max(80),
-    website: z.union([z.string().trim().url().max(255), z.literal('')]),
+    telephone: z.string().trim().max(80).default(''),
+    website: z.union([z.string().trim().url().max(255), z.literal('')]).default(''),
     contactEmail: z.union([z.string().trim().email().max(254), z.literal('')]),
     safeguardingEmail: z.union([z.string().trim().email().max(254), z.literal('')]),
     socialLinks: z.array(z.object({
