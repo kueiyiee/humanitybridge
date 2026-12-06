@@ -3,11 +3,11 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import swaggerUi from 'swagger-ui-express';
-import { checkDatabaseConnection, getDbDiagnostics } from '../database/index';
 import { env } from '../config/env';
 import { openApiSpec } from '../config/openapi';
 import { attachSessionUser, verifyCsrfForMutations } from '../middleware/auth';
 import { errorHandler } from '../middleware/errorHandler';
+import { liveHealth, readyHealth, health } from '../controllers/healthController';
 import authRoutes from '../routes/auth';
 import publicRoutes from '../routes/public';
 import donationRoutes from '../routes/donations';
@@ -65,41 +65,9 @@ export function createApiApp() {
   app.use(attachSessionUser);
   app.use(verifyCsrfForMutations);
 
-  app.get('/api/health/live', (_req, res) => {
-    res.status(200).json({ success: true, data: { status: 'alive' } });
-  });
-
-  app.get('/api/health/ready', async (_req, res) => {
-    try {
-      await checkDatabaseConnection();
-      return res.status(200).json({
-        success: true,
-        data: { status: 'ready', database: getDbDiagnostics(), timestamp: new Date().toISOString() },
-      });
-    } catch {
-      return res.status(503).json({
-        success: false,
-        data: { status: 'not_ready', database: { status: 'disconnected' }, timestamp: new Date().toISOString() },
-      });
-    }
-  });
-
-  app.get('/api/health', async (_req, res) => {
-    try {
-      await checkDatabaseConnection();
-      return res.status(200).json({
-        success: true,
-        message: 'HumanityBridge SS API healthy',
-        data: { status: 'ok', timestamp: new Date().toISOString(), database: getDbDiagnostics() },
-      });
-    } catch {
-      return res.status(503).json({
-        success: false,
-        message: 'HumanityBridge SS API is not ready',
-        data: { status: 'unavailable', timestamp: new Date().toISOString() },
-      });
-    }
-  });
+  app.get('/api/health/live', liveHealth);
+  app.get('/api/health/ready', readyHealth);
+  app.get('/api/health', health);
 
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
