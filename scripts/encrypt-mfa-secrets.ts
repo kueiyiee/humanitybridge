@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { db, schema } from '../src/db/index';
-import { encryptMfaSecret } from '../src/server/utils/crypto';
+import { db, schema } from '../backend/src/database/index';
+import { encryptMfaSecret } from '../backend/src/utils/crypto';
 
 /**
  * One-time pre-deployment migration for existing plaintext TOTP secrets.

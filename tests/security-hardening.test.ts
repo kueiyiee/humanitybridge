@@ -1,6 +1,6 @@
 import test from 'node:test';
-import { hasValidMagicSignature } from '../src/server/utils/fileValidation';
-import { matchesConfiguredOrigin } from '../src/server/utils/requestOrigin';
+import { hasValidMagicSignature } from '../backend/src/utils/fileValidation';
+import { matchesConfiguredOrigin } from '../backend/src/utils/requestOrigin';
 import assert from 'node:assert/strict';
 import {
   decryptMfaSecret,
@@ -8,9 +8,9 @@ import {
   MfaSecretAuthenticationError,
   signHmac,
   verifyHmac,
-} from '../src/server/utils/crypto';
-import { env, validateEnvironment } from '../src/server/config/env';
-import { apiRequest } from '../src/services/api';
+} from '../backend/src/utils/crypto';
+import { env, validateEnvironment } from '../backend/src/config/env';
+import { apiRequest } from '../frontend/src/services/api';
 
 process.env.MFA_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 

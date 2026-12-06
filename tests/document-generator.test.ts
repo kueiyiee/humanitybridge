@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
-import { generateDocumentPdf } from '../src/server/services/documentGenerator';
+import { generateDocumentPdf } from '../backend/src/services/documentGenerator';
 
 function documentInput(overrides: Partial<Parameters<typeof generateDocumentPdf>[0]> = {}) {
   return {

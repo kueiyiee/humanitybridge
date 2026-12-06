@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { eq } from 'drizzle-orm';
-import { DEFAULT_PUBLIC_SITE_CONTENT, publicSiteContentSchema, type PublicSiteContent } from '../packages/shared/siteContent';
+import { DEFAULT_PUBLIC_SITE_CONTENT, publicSiteContentSchema, type PublicSiteContent } from '../packages/shared/contracts/siteContent';
 
 class CookieJar {
   private readonly cookies = new Map<string, string>();
@@ -53,9 +53,9 @@ async function runSiteContentIntegration() {
   process.env.SEED_COORDINATOR_PASSWORD = 'Coordinator#2026';
 
   const [{ createApiApp }, { seedIfEmpty }, { closeDb, db, schema }] = await Promise.all([
-    import('../src/server/app'),
-    import('../database/seeds/seed'),
-    import('../src/db/index'),
+    import('../backend/src/app/app'),
+    import('../backend/src/database/seeds/seed'),
+    import('../backend/src/database/index'),
   ]);
   const server = createApiApp().listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));

@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { db } from '../src/db/index.ts';
+import { db } from '../backend/src/database/index.ts';
 import { sql } from 'drizzle-orm';
 
 const mysqlDb = db as any;

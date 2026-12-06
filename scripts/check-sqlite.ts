@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureSqliteSchema } from '../src/db/bootstrapSqlite';
+import { ensureSqliteSchema } from '../backend/src/database/bootstrapSqlite';
 
 const configuredPath = process.env.SQLITE_DB_PATH || path.join('data', 'humanitybridge.db');
 const databasePath = configuredPath === ':memory:' ? configuredPath : path.resolve(process.cwd(), configuredPath);

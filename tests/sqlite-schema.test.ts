@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureSqliteSchema } from '../src/db/bootstrapSqlite';
+import { ensureSqliteSchema } from '../backend/src/database/bootstrapSqlite';
 
 test('SQLite bootstrap creates the core HumanityBridge SS schema and remains idempotent', () => {
   const sqlite = new DatabaseSync(':memory:');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ADMIN_CENTRE_MODULES, ADMIN_NAV } from '../src/pages/admin/adminNavigation';
+import { ADMIN_CENTRE_MODULES, ADMIN_NAV } from '../frontend/src/features/administration/pages/adminNavigation';
 
 test('administration navigation exposes exactly seven primary destinations', () => {
   assert.deepEqual(ADMIN_NAV.map((item) => item.label), [

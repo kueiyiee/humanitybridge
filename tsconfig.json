@@ -4,7 +4,9 @@
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",
-    "types": ["vite/client"],
+    "types": [
+      "vite/client"
+    ],
     "lib": [
       "ES2022",
       "DOM",
@@ -18,11 +20,24 @@
     "jsx": "react-jsx",
     "paths": {
       "@/*": [
-        "./*"
+        "frontend/*"
       ]
     },
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "baseUrl": "."
   },
-  "exclude": ["dist"]
+  "exclude": [
+    "node_modules",
+    "frontend/dist"
+  ],
+  "include": [
+    "frontend/src",
+    "backend/src",
+    "packages/shared",
+    "tests",
+    "scripts",
+    "drizzle.config.ts",
+    "server.ts"
+  ]
 }

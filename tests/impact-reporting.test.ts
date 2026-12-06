@@ -21,10 +21,10 @@ async function runImpactReportingIntegration() {
   process.env.SEED_COORDINATOR_PASSWORD = 'Coordinator#2026';
 
   const [{ createApiApp }, { seedIfEmpty }, { closeDb, db, schema }, { invalidateImpactSummaryCache }] = await Promise.all([
-    import('../src/server/app'),
-    import('../database/seeds/seed'),
-    import('../src/db/index'),
-    import('../src/server/services/impactReporting'),
+    import('../backend/src/app/app'),
+    import('../backend/src/database/seeds/seed'),
+    import('../backend/src/database/index'),
+    import('../backend/src/services/impactReporting'),
   ]);
   let server: ReturnType<ReturnType<typeof createApiApp>['listen']> | undefined;
   try {
