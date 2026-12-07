@@ -338,9 +338,10 @@ router.post('/bank-transfers', asyncHandler(async (req: AuthenticatedRequest, re
     throw new AppError(400, 'Complete all required transfer fields with valid values and attach bank evidence.');
   }
   const transferDate = new Date(`${transferDateInput}T12:00:00.000Z`);
+  const currentUtcDate = new Date().toISOString().slice(0, 10);
   if (Number.isNaN(transferDate.getTime()) ||
       transferDate.toISOString().slice(0, 10) !== transferDateInput ||
-      transferDate.getTime() > Date.now()) {
+      transferDateInput > currentUtcDate) {
     throw new AppError(400, 'Transfer date must be valid and cannot be in the future.');
   }
   const caseRows = await db.select().from(schema.humanitarianCases).where(eq(schema.humanitarianCases.id, caseId)).limit(1);
