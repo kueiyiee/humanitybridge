@@ -2507,7 +2507,7 @@ export function AdminCampaignsPanel() {
                                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-[#071324]" />
                             </label>
                             <button type="button" disabled={busyId === campaign.id || (reviewNotesByCampaign[campaign.id] || '').trim().length < 10}
-                              onClick={() => window.confirm(`Approve “${campaign.title}” for publication?`) && void campaignAction(campaign.id, 'APPROVED', { reviewNotes: reviewNotesByCampaign[campaign.id].trim() })}
+                              onClick={() => window.confirm(`Approve “${campaign.title}” for publication?`) && void campaignAction(campaign.id, 'APPROVED', { reviewNotes: (reviewNotesByCampaign[campaign.id] || '').trim() })}
                               className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Approve campaign</button>
                             <button type="button" disabled={busyId === campaign.id || (reviewNotesByCampaign[campaign.id] || '').trim().length < 10}
                               onClick={() => window.confirm(`Return “${campaign.title}” to draft for revision?`) && void campaignAction(campaign.id, 'DRAFT', { reviewNotes: reviewNotesByCampaign[campaign.id].trim() })}
