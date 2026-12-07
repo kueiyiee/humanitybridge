@@ -73,21 +73,28 @@ export function HeroBackgroundMediaPanel() {
       setFeedback({ type: 'error', text: 'Enter meaningful alternative text of at least 10 characters before uploading.' });
       return;
     }
-    if (selectedIds.length + files.length > 6) {
-      setFeedback({ type: 'error', text: 'A maximum of six background photographs can be selected.' });
+    if (selectedIds.length + files.length > 20) {
+      setFeedback({ type: 'error', text: 'A maximum of twenty background photographs can be selected.' });
       return;
     }
     setUploading(true);
     setFeedback(null);
     const uploadedIds: number[] = [];
     try {
-      for (const file of files) {
-        const body = new FormData();
-        body.append('file', file);
-        body.append('scope', 'PUBLIC_SITE');
-        body.append('altText', altText.trim());
-        const response = await apiRequest<{ id: number }>('/media/upload', { method: 'POST', body });
-        uploadedIds.push(response.data.id);
+      for (let offset = 0; offset < files.length; offset += 3) {
+        const batch = files.slice(offset, offset + 3);
+        const results = await Promise.allSettled(batch.map(async (file) => {
+          const body = new FormData();
+          body.append('file', file);
+          body.append('scope', 'PUBLIC_SITE');
+          body.append('altText', altText.trim());
+          const response = await apiRequest<{ id: number }>('/media/upload', { method: 'POST', body });
+          return response.data.id;
+        }));
+        for (const result of results) {
+          if (result.status === 'fulfilled') uploadedIds.push(result.value);
+          else throw result.reason;
+        }
       }
       setForm((current) => ({
         ...current,
@@ -138,7 +145,7 @@ export function HeroBackgroundMediaPanel() {
         <p className="text-xs font-bold uppercase tracking-[.16em] text-cyan-700 dark:text-cyan-300">Homepage appearance</p>
         <h2 className="mt-2 text-2xl font-semibold text-slate-950 dark:text-white">Hero Background Media</h2>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-          Upload up to six photographs. They are stored in the managed media library and their ordered selection is saved in the platform database. The public hero uses a slow cinematic crossfade with a dark readability overlay.
+          Upload up to twenty photographs. They are stored in the managed media library and their ordered selection is saved in the platform database. The public hero uses a slow cinematic crossfade with a dark readability overlay.
         </p>
       </header>
 
@@ -146,7 +153,7 @@ export function HeroBackgroundMediaPanel() {
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D223D] sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><h3 className="font-semibold text-slate-900 dark:text-white">Background collection</h3><p className="mt-1 text-xs text-slate-500">{selectedIds.length} of 6 selected · order determines the rotation sequence</p></div>
+          <div><h3 className="font-semibold text-slate-900 dark:text-white">Background collection</h3><p className="mt-1 text-xs text-slate-500">{selectedIds.length} of 20 selected · order determines the rotation sequence</p></div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200"><CheckCircle2 className="h-3.5 w-3.5" /> Database-backed</span>
         </div>
 
@@ -171,10 +178,10 @@ export function HeroBackgroundMediaPanel() {
           <label className="block text-sm font-medium text-slate-700 dark:text-slate-200">Image description for accessibility<input className={fieldClass} value={altText} onChange={(event) => setAltText(event.target.value)} maxLength={240} placeholder="Describe the community photograph" /></label>
           <label className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-700 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 dark:bg-cyan-300 dark:text-slate-950">
             <UploadCloud className="h-4 w-4" /> {uploading ? 'Uploading…' : 'Upload photographs'}
-            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple disabled={uploading || selectedIds.length >= 6} onChange={(event) => void uploadFiles(event)} className="sr-only" />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple disabled={uploading || selectedIds.length >= 20} onChange={(event) => void uploadFiles(event)} className="sr-only" />
           </label>
         </div>
-        <p className="mt-2 text-xs leading-5 text-slate-500">JPG, PNG, WebP or AVIF · up to 5 MB per image · six images maximum. Uploading does not publish; you control when the selection becomes public.</p>
+        <p className="mt-2 text-xs leading-5 text-slate-500">JPG, PNG, WebP or AVIF · up to 5 MB per image · twenty images maximum. Up to three files upload concurrently. Uploading does not publish; you control when the selection becomes public.</p>
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-200/70 bg-cyan-50/60 p-4 dark:border-cyan-900/60 dark:bg-cyan-950/20">
