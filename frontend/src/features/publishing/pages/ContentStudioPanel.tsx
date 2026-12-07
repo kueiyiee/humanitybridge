@@ -506,15 +506,16 @@ export function ContentStudioPanel({
 
   function transition(record: CmsRecord, status: CmsContentStatus, requiresNotes = false) {
     const notes = reviewNotes[record.id]?.trim() || '';
+    if (requiresNotes && notes.length < 8) {
+      setFeedbackTone('error');
+      setFeedback(`Add at least 8 characters of review notes before this decision. Current length: ${notes.length}/8.`);
+      return;
+    }
     const actionLabels: Partial<Record<CmsContentStatus, string>> = {
       APPROVED: 'approve', REJECTED: 'reject', PUBLISHED: 'publish', ARCHIVED: 'archive',
     };
     const actionLabel = actionLabels[status];
     if (actionLabel && !window.confirm(`Are you sure you want to ${actionLabel} “${record.title}”? This action will be recorded in the publication history.`)) return;
-    if (requiresNotes && notes.length < 8) {
-      setFeedback('Add at least 8 characters of review notes before this decision.');
-      return;
-    }
     const scheduledAt = status === 'SCHEDULED' ? form.scheduledAt : undefined;
     if (status === 'SCHEDULED' && !scheduledAt) {
       setFeedback('Choose a future publication time in the editor before scheduling.');
@@ -707,10 +708,21 @@ export function ContentStudioPanel({
                               <textarea
                                 aria-label={`Review notes for ${record.title}`}
                                 className={`${controlClass} mt-3 min-h-16 resize-y text-xs`}
-                                placeholder="Decision notes (required for approval, rejection or publication)"
+                                placeholder="Decision notes (minimum 8 characters)"
                                 value={reviewNotes[record.id] || ''}
+                                aria-describedby={`review-notes-help-${record.id}`}
                                 onChange={(event) => setReviewNotes({ ...reviewNotes, [record.id]: event.target.value })}
                               />
+                            )}
+                            {notesRequired && (
+                              <p id={`review-notes-help-${record.id}`} className="mt-1 text-[11px] leading-5 text-slate-500">
+                                {['PENDING_REVIEW', 'APPROVED'].includes(record.status)
+                                  ? 'Review notes are required before approval, rejection or publication.'
+                                  : 'A publication decision note is required to hide or republish this item.'}
+                                {' '}<span className={((reviewNotes[record.id] || '').trim().length >= 8) ? 'font-semibold text-emerald-700 dark:text-emerald-300' : 'font-semibold text-amber-700 dark:text-amber-300'}>
+                                  {(reviewNotes[record.id] || '').trim().length}/8 characters
+                                </span>
+                              </p>
                             )}
                             <div className="mt-2 flex flex-wrap gap-2">
                               <button type="button" className={buttonClass} onClick={() => editRecord(record)}>View / Edit</button>
@@ -722,12 +734,12 @@ export function ContentStudioPanel({
                               {record.status === 'ARCHIVED' && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Restore to draft</button>}
                               {record.status === 'DRAFT' && <button type="button" className={buttonClass} onClick={() => transition(record, 'PENDING_REVIEW')}><Send className="h-3.5 w-3.5" /> Submit review</button>}
                               {record.status === 'PENDING_REVIEW' && canPublish && <>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}><Check className="h-3.5 w-3.5" /> Approve</button>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'REJECTED', true)}>Reject</button>
+                                <button type="button" className={buttonClass} disabled={statusMutation.isPending || (reviewNotes[record.id] || '').trim().length < 8} onClick={() => transition(record, 'APPROVED', true)}><Check className="h-3.5 w-3.5" /> Approve</button>
+                                <button type="button" className={buttonClass} disabled={statusMutation.isPending || (reviewNotes[record.id] || '').trim().length < 8} onClick={() => transition(record, 'REJECTED', true)}>Reject</button>
                               </>}
                               {['PENDING_REVIEW', 'APPROVED'].includes(record.status) && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Return to draft</button>}
                               {record.status === 'APPROVED' && canPublish && <>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>
+                                <button type="button" className={buttonClass} disabled={statusMutation.isPending || (reviewNotes[record.id] || '').trim().length < 8} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'SCHEDULED')}>Schedule</button>
                               </>}
                               {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>}
