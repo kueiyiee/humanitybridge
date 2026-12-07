@@ -192,7 +192,7 @@ export function HomePage() {
         {siteContent?.hero.backgroundImages?.length ? (
           <>
             <div className="hb-home-hero-media" aria-hidden="true">
-              {siteContent.hero.backgroundImages.slice(0, 6).map((image, index) => (
+              {siteContent.hero.backgroundImages.slice(0, 20).map((image, index) => (
                 <img
                   key={image.id}
                   src={image.url}
@@ -201,7 +201,7 @@ export function HomePage() {
                   className="hb-home-hero-slide"
                   style={{
                     animationDelay: `${index * -8}s`,
-                    animationDuration: `${Math.min(siteContent.hero.backgroundImages.length, 6) * 8}s`,
+                    animationDuration: `${Math.min(siteContent.hero.backgroundImages.length, 20) * 8}s`,
                   }}
                 />
               ))}
