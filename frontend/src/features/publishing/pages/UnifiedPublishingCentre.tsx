@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { CmsContentType } from '../../../../../packages/shared/types/index';
-import { ArrowRight, BookOpen, Sparkles } from 'lucide-react';
+import { BookOpen, Sparkles } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 
 const ContentStudioPanel = lazy(() =>
@@ -61,8 +61,12 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
   const [selectedCategory, setSelectedCategory] = useState<PublishingCategoryId | ''>(
     () => availableCategories[0]?.id || '',
   );
-  const [activeCategory, setActiveCategory] = useState<PublishingCategoryId | null>(null);
-  const [mountedCategories, setMountedCategories] = useState<PublishingCategoryId[]>([]);
+  const [activeCategory, setActiveCategory] = useState<PublishingCategoryId | null>(
+    () => availableCategories[0]?.id || null,
+  );
+  const [mountedCategories, setMountedCategories] = useState<PublishingCategoryId[]>(
+    () => availableCategories[0] ? [availableCategories[0].id] : [],
+  );
 
   useEffect(() => {
     if (!selectedCategory || !availableCategories.some((category) => category.id === selectedCategory)) {
@@ -83,10 +87,11 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
     setMountedCategories((current) => current.includes(request.category) ? current : [...current, request.category]);
   }, [request?.revision, request?.category, availableCategories]);
 
-  const proceed = () => {
-    if (!selectedCategory || !availableCategories.some((category) => category.id === selectedCategory)) return;
-    setActiveCategory(selectedCategory);
-    setMountedCategories((current) => current.includes(selectedCategory) ? current : [...current, selectedCategory]);
+  const selectWorkspace = (category: PublishingCategoryId) => {
+    if (!availableCategories.some((available) => available.id === category)) return;
+    setSelectedCategory(category);
+    setActiveCategory(category);
+    setMountedCategories((current) => current.includes(category) ? current : [...current, category]);
   };
 
   const contentStudio = (contentTypes?: CmsContentType[]) => (
@@ -118,7 +123,6 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
 
   const activeLabel = PUBLISHING_CATEGORIES.find((category) => category.id === activeCategory)?.label;
   const selectClass = 'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 dark:border-slate-700 dark:bg-[#071324] dark:text-white';
-  const buttonClass = 'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0B1F3A] px-5 text-sm font-semibold text-white transition hover:bg-[#123b5d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-700 dark:bg-[#00BCEB] dark:text-[#071324] dark:hover:bg-cyan-300';
 
   return (
     <div className="space-y-6">
@@ -128,21 +132,22 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
           Create, review, manage and publish HumanityBridge SS content from one workspace.
         </p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div className="mt-5 max-w-2xl">
           <label htmlFor="publishing-category" className="space-y-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
-            What would you like to manage?
+            Choose what you want to publish
             <select
               id="publishing-category"
               className={selectClass}
               value={selectedCategory}
-              onChange={(event) => setSelectedCategory(event.target.value as PublishingCategoryId)}
+              disabled={availableCategories.length === 0}
+              onChange={(event) => selectWorkspace(event.target.value as PublishingCategoryId)}
             >
-              {availableCategories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
+              {availableCategories.length === 0
+                ? <option value="">No publishing workspace is available for your account</option>
+                : availableCategories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
             </select>
           </label>
-          <button type="button" className={buttonClass} onClick={proceed} disabled={!selectedCategory}>
-            Proceed <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Choose a content type to open its workspace immediately. You can switch types here at any time.</p>
         </div>
       </header>
 
