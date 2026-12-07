@@ -2116,6 +2116,9 @@ export function AdminCampaignsPanel() {
         body: JSON.stringify({ status, ...extra }),
       });
       setMessage(response.message);
+      if (status === 'APPROVED' || status === 'DRAFT') {
+        setReviewNotesByCampaign((current) => ({ ...current, [campaignId]: '' }));
+      }
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['admin-campaigns'] }),
         qc.invalidateQueries({ queryKey: ['admin-campaign-impact', campaignId] }),
@@ -2510,7 +2513,7 @@ export function AdminCampaignsPanel() {
                               onClick={() => window.confirm(`Approve “${campaign.title}” for publication?`) && void campaignAction(campaign.id, 'APPROVED', { reviewNotes: (reviewNotesByCampaign[campaign.id] || '').trim() })}
                               className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Approve campaign</button>
                             <button type="button" disabled={busyId === campaign.id || (reviewNotesByCampaign[campaign.id] || '').trim().length < 10}
-                              onClick={() => window.confirm(`Return “${campaign.title}” to draft for revision?`) && void campaignAction(campaign.id, 'DRAFT', { reviewNotes: reviewNotesByCampaign[campaign.id].trim() })}
+                              onClick={() => window.confirm(`Return “${campaign.title}” to draft for revision?`) && void campaignAction(campaign.id, 'DRAFT', { reviewNotes: (reviewNotesByCampaign[campaign.id] || '').trim() })}
                               className="text-xs font-semibold text-amber-700 disabled:opacity-50 dark:text-amber-300">Request revision</button>
                           </>}
                           {canPublishCampaigns && campaign.status === 'APPROVED' && <>
