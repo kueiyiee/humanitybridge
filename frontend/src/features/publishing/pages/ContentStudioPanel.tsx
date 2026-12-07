@@ -374,21 +374,21 @@ export function ContentStudioPanel({
     onError: (duplicateError) => setFeedback(messageOf(duplicateError)),
   });
 
-  async function saveAndPublish() {
+  async function submitForReview() {
     if (isPublishing) return;
     if (!editor || editor.isDestroyed) {
       setFeedback('The editor is still loading. Please try again in a moment.');
       return;
     }
     if (!form.title.trim()) {
-      setFeedback('Add a title before publishing.');
+      setFeedback('Add a title before submitting for approval.');
       return;
     }
     if (!editor.getText().trim()) {
-      setFeedback('Add the publication text before publishing.');
+      setFeedback('Add the publication text before submitting for approval.');
       return;
     }
-    if (!window.confirm(`Publish “${form.title.trim()}” now? It will become visible on the public website.`)) return;
+    if (!window.confirm(`Submit “${form.title.trim()}” for editorial approval? It will remain private until an authorised reviewer approves and publishes it.`)) return;
 
     setIsPublishing(true);
     setFeedback('Saving your publication…');
@@ -408,21 +408,19 @@ export function ContentStudioPanel({
       });
       savedRecord = saved.data;
       if (!savedRecord?.id) throw new Error('The draft was saved but its record identifier was not returned. Refresh the queue before trying again.');
-      // Retain the saved ID before publishing so a failed second request cannot create duplicate drafts.
       setSelectedId(savedRecord.id);
-      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
-      setFeedback(`Draft saved (${savedRecord.publicationReference || 'reference pending'}). Publishing…`);
+      setFeedback(`Draft saved (${savedRecord.publicationReference || 'reference pending'}). Submitting for approval…`);
 
-      const published = await apiRequest<{ id: number; status: CmsContentStatus }>(`${basePath}/${savedRecord.id}/status`, {
+      await apiRequest<{ id: number; status: CmsContentStatus }>(`${basePath}/${savedRecord.id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: 'PUBLISHED', notes: 'Immediate publication authorised from the Unified Publishing Centre.' }),
+        body: JSON.stringify({ status: 'PENDING_REVIEW' }),
       });
-      setFeedback(`Published successfully · ${savedRecord.publicationReference || `Record ${savedRecord.id}`} · ${published.data.status}.`);
+      setFeedback(`Submitted for editorial approval · ${savedRecord.publicationReference || `Record ${savedRecord.id}`}. It will appear publicly only after approval and publication.`);
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
-    } catch (publishError) {
-      const reason = messageOf(publishError);
+    } catch (submitError) {
+      const reason = messageOf(submitError);
       setFeedback(savedRecord
-        ? `Your draft ${savedRecord.publicationReference || `#${savedRecord.id}`} was saved, but it was not published. ${reason} Select the saved item in the queue and try Publish Now again after resolving the issue.`
+        ? `Your draft ${savedRecord.publicationReference || `#${savedRecord.id}`} was saved, but it was not submitted for approval. ${reason} Select the saved item and retry after resolving the issue.`
         : reason);
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     } finally {
@@ -633,7 +631,7 @@ export function ContentStudioPanel({
           <div className="mt-5 flex flex-wrap gap-2">
             <button type="button" className={buttonClass} disabled={createOrUpdate.isPending || isPublishing} onClick={() => createOrUpdate.mutate(false)}><Save className="h-4 w-4" /> Save Draft</button>
             <button type="button" className={buttonClass} disabled={isPublishing} onClick={() => setPreviewOpen(true)}><Eye className="h-4 w-4" /> Preview</button>
-            {!coordinator && canPublish && <button type="button" aria-busy={isPublishing} className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || isPublishing} onClick={() => void saveAndPublish()}>{isPublishing ? 'Publishing…' : <><Send className="h-4 w-4" /> Publish Now</>}</button>}
+            {!coordinator && <button type="button" aria-busy={isPublishing} className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || isPublishing} onClick={() => void submitForReview()}>{isPublishing ? 'Submitting…' : <><Send className="h-4 w-4" /> Submit for approval</>}</button>}
             {coordinator && <button type="button" className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || !form.title.trim()} onClick={() => createOrUpdate.mutate(true)}><Send className="h-4 w-4" /> Submit for review</button>}
           </div>
         </section>
@@ -709,10 +707,10 @@ export function ContentStudioPanel({
                               </>}
                               {['PENDING_REVIEW', 'APPROVED'].includes(record.status) && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Return to draft</button>}
                               {record.status === 'APPROVED' && canPublish && <>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Show on public site</button>
+                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'SCHEDULED')}>Schedule</button>
                               </>}
-                              {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Show on public site now</button>}
+                              {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>}
                               {record.status === 'PUBLISHED' && canPublish && <>
                                 <a className={buttonClass} href={`/${CMS_CONTENT_SECTIONS[record.type].path}/${record.slug}`} target="_blank" rel="noopener noreferrer">View public page</a>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}>Hide from public site</button>
