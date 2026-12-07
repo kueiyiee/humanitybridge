@@ -253,6 +253,7 @@ export function ContentStudioPanel({
   });
   const [body, setBody] = useState<JSONContent>(EMPTY_BODY);
   const [feedback, setFeedback] = useState('');
+  const [feedbackTone, setFeedbackTone] = useState<'success' | 'error' | 'info'>('info');
   const [isPublishing, setIsPublishing] = useState(false);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -328,6 +329,7 @@ export function ContentStudioPanel({
     },
     onSuccess: async (result, submitted) => {
       const reference = result.data?.publicationReference;
+      setFeedbackTone('success');
       setFeedback(reference
         ? `${result.message} Reference Number: ${reference}`
         : result.message);
@@ -335,7 +337,7 @@ export function ContentStudioPanel({
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
       if (coordinator && submitted) setSelectedId(null);
     },
-    onError: (saveError) => setFeedback(messageOf(saveError)),
+    onError: (saveError) => { setFeedbackTone('error'); setFeedback(messageOf(saveError)); },
   });
 
   const statusMutation = useMutation({
@@ -349,15 +351,25 @@ export function ContentStudioPanel({
       body: JSON.stringify({ status, scheduledAt, notes }),
     }),
     onSuccess: async (result) => {
+      setFeedbackTone('success');
       setFeedback(result.message);
-      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [listQueryPrefix] }),
+        queryClient.invalidateQueries({ queryKey: ['public-cms-content'] }),
+        queryClient.invalidateQueries({ queryKey: ['public-campaigns'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] }),
+      ]);
     },
-    onError: (statusError) => setFeedback(messageOf(statusError)),
+    onError: (statusError) => {
+      setFeedbackTone('error');
+      setFeedback(messageOf(statusError));
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => apiRequest(`${basePath}/${id}`, { method: 'DELETE' }),
     onSuccess: async (result) => {
+      setFeedbackTone('success');
       setFeedback(result.message);
       if (selectedId) startNew();
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
@@ -368,10 +380,11 @@ export function ContentStudioPanel({
   const duplicateMutation = useMutation({
     mutationFn: (id: number) => apiRequest<CmsRecord>(`${basePath}/${id}/duplicate`, { method: 'POST' }),
     onSuccess: async (result) => {
+      setFeedbackTone('success');
       setFeedback(result.message);
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     },
-    onError: (duplicateError) => setFeedback(messageOf(duplicateError)),
+    onError: (duplicateError) => { setFeedbackTone('error'); setFeedback(messageOf(duplicateError)); },
   });
 
   async function submitForReview() {
@@ -415,10 +428,12 @@ export function ContentStudioPanel({
         method: 'PATCH',
         body: JSON.stringify({ status: 'PENDING_REVIEW' }),
       });
+      setFeedbackTone('success');
       setFeedback(`Submitted for editorial approval · ${savedRecord.publicationReference || `Record ${savedRecord.id}`}. It will appear publicly only after approval and publication.`);
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     } catch (submitError) {
       const reason = messageOf(submitError);
+      setFeedbackTone('error');
       setFeedback(savedRecord
         ? `Your draft ${savedRecord.publicationReference || `#${savedRecord.id}`} was saved, but it was not submitted for approval. ${reason} Select the saved item and retry after resolving the issue.`
         : reason);
@@ -491,6 +506,11 @@ export function ContentStudioPanel({
 
   function transition(record: CmsRecord, status: CmsContentStatus, requiresNotes = false) {
     const notes = reviewNotes[record.id]?.trim() || '';
+    const actionLabels: Partial<Record<CmsContentStatus, string>> = {
+      APPROVED: 'approve', REJECTED: 'reject', PUBLISHED: 'publish', ARCHIVED: 'archive',
+    };
+    const actionLabel = actionLabels[status];
+    if (actionLabel && !window.confirm(`Are you sure you want to ${actionLabel} “${record.title}”? This action will be recorded in the publication history.`)) return;
     if (requiresNotes && notes.length < 8) {
       setFeedback('Add at least 8 characters of review notes before this decision.');
       return;
@@ -526,7 +546,7 @@ export function ContentStudioPanel({
         </div>
       </header>}
 
-      {feedback && <div role="status" className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-white/10 dark:bg-[#0D223D] dark:text-slate-200">{feedback}</div>}
+      {feedback && <div role={feedbackTone === 'error' ? 'alert' : 'status'} aria-live="polite" className={`rounded-lg border px-4 py-3 text-sm ${feedbackTone === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200' : feedbackTone === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200' : 'border-slate-200 bg-white text-slate-700 dark:border-white/10 dark:bg-[#0D223D] dark:text-slate-200'}`}>{feedback}</div>}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,.8fr)]">
         <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D223D]">
