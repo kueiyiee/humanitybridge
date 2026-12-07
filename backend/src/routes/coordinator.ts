@@ -446,9 +446,10 @@ router.post('/external-contributions', asyncHandler(async (req: AuthenticatedReq
   }
 
   const transferDate = new Date(`${transferDateInput}T12:00:00.000Z`);
+  const currentUtcDate = new Date().toISOString().slice(0, 10);
   if (Number.isNaN(transferDate.getTime()) ||
       transferDate.toISOString().slice(0, 10) !== transferDateInput ||
-      transferDate.getTime() > Date.now()) {
+      transferDateInput > currentUtcDate) {
     throw new AppError(400, 'Transfer date must be valid and cannot be in the future.');
   }
   if (campaignId !== null) {
