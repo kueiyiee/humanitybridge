@@ -28,7 +28,7 @@ export const publicSiteContentSchema = z.object({
     primaryAction: actionSchema,
     secondaryAction: actionSchema,
     imageMediaId: z.number().int().positive().nullable(),
-    backgroundMediaIds: z.array(z.number().int().positive()).max(12).default([]),
+    backgroundMediaIds: z.array(z.number().int().positive()).max(6).default([]),
     imageAltText: z.string().trim().max(255),
     imageCaption: z.string().trim().max(240),
     imageBadge: z.string().trim().max(100),
