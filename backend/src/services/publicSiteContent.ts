@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import {
   DEFAULT_PUBLIC_SITE_CONTENT,
   PUBLIC_SITE_CONTENT_SETTING_KEY,
@@ -31,6 +31,21 @@ export async function getPublicSiteContent() {
   }
 
   let imageUrl: string | null = null;
+  const backgroundImages: Array<{ id: number; url: string; altText: string }> = [];
+  if (parsed.data.hero.backgroundMediaIds.length) {
+    const images = await db.select({
+      id: schema.mediaFiles.id,
+      safeFilename: schema.mediaFiles.safeFilename,
+      storageScope: schema.mediaFiles.storageScope,
+      altText: schema.mediaFiles.altText,
+    }).from(schema.mediaFiles)
+      .where(inArray(schema.mediaFiles.id, parsed.data.hero.backgroundMediaIds));
+    const byId = new Map(images.filter((image) => image.storageScope === 'PUBLIC_SITE').map((image) => [image.id, image]));
+    for (const id of parsed.data.hero.backgroundMediaIds) {
+      const image = byId.get(id);
+      if (image) backgroundImages.push({ id, url: `/api/v1/media/public/${image.safeFilename}`, altText: image.altText || 'HumanityBridge SS community photograph' });
+    }
+  }
   if (parsed.data.hero.imageMediaId !== null) {
     const [image] = await db.select({
       safeFilename: schema.mediaFiles.safeFilename,
@@ -49,6 +64,7 @@ export async function getPublicSiteContent() {
     hero: {
       ...parsed.data.hero,
       imageUrl,
+      backgroundImages,
     },
     updatedAt: record.updatedAt,
   };
