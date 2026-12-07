@@ -5,8 +5,6 @@ import { BrandLogo } from './BrandLogo';
 import { OverflowPopover } from './OverflowPopover';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLocale, type AppLocale } from '../contexts/LocaleContext';
-import { useAuth } from '../contexts/AuthContext';
-import { DASHBOARD_ROLES } from '../../../packages/shared/types/index';
 import { PUBLIC_PRIMARY_NAVIGATION } from '../app/config/publicNavigation';
 
 const publicLinks = PUBLIC_PRIMARY_NAVIGATION;
@@ -30,12 +28,8 @@ function MobileNavClass(isActive: boolean) {
 export function PublicHeader() {
   const { theme, toggleTheme } = useTheme();
   const { locale, setLocale, t } = useLocale();
-  const { user, loading } = useAuth();
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const languageMenuRef = useRef<HTMLDivElement>(null);
-  const workspacePath = user?.role === DASHBOARD_ROLES.COMMUNITY_COORDINATOR ? '/coordinator' : '/admin';
-  const accountPath = user ? workspacePath : '/login';
-  const accountLabel = user ? 'My workspace' : 'Sign in';
 
   useEffect(() => {
     if (!languageMenuOpen) return;
@@ -84,14 +78,6 @@ export function PublicHeader() {
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {!loading && (
-            <Link
-              to={accountPath}
-              className="hb-public-account-link hidden min-h-10 items-center rounded-full px-3 text-xs font-semibold xl:inline-flex"
-            >
-              {accountLabel}
-            </Link>
-          )}
           <div className="relative" ref={languageMenuRef}>
             <button
               type="button"
@@ -197,18 +183,6 @@ export function PublicHeader() {
                     ))}
                   </nav>
                 </section>
-                {!loading && (
-                  <div className="border-t border-[var(--hb-border)] pt-2">
-                    <Link
-                      to={accountPath}
-                      data-overflow-item
-                      data-overflow-close
-                      className="hb-public-account-link flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold"
-                    >
-                      {accountLabel}
-                    </Link>
-                  </div>
-                )}
               </div>
             </OverflowPopover>
           </div>
