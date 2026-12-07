@@ -28,6 +28,16 @@ class CookieJar {
   }
 }
 
+function pngHeader(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(24);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 8);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width, false);
+  view.setUint32(20, height, false);
+  return bytes;
+}
+
 async function runSiteContentIntegration() {
   const legacyFooter = { ...DEFAULT_PUBLIC_SITE_CONTENT.footer } as Record<string, unknown>;
   delete legacyFooter.telephone;
@@ -84,6 +94,25 @@ async function runSiteContentIntegration() {
       'X-CSRF-Token': adminCookies.csrf(),
     };
 
+    const overActiveLimit = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/publish`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: Array.from({ length: 7 }, (_, index) => ({
+          mediaId: 900_000 + index,
+          originalFilename: `limit-check-${index}.jpg`,
+          altText: `Homepage photograph number ${index}`,
+          description: '',
+          displayOrder: index,
+          isActive: true,
+          focalX: 50,
+          focalY: 50,
+        })),
+      }),
+    });
+    assert.equal(overActiveLimit.status, 400, 'The default active-photo cap is six.');
+    assert.match((await overActiveLimit.json() as { message: string }).message, /maximum of 6 active/);
+
     const unauthorisedSave = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -112,14 +141,22 @@ async function runSiteContentIntegration() {
       body: JSON.stringify({}),
     });
     assert.equal(coordinatorSave.status, 403, 'Only authorised administrators can change homepage hero media.');
+    const coordinatorHeroAccess = await fetch(`${baseUrl}/api/v1/admin/hero-background-media`, {
+      headers: { Cookie: coordinatorCookies.header() },
+    });
+    assert.equal(coordinatorHeroAccess.status, 403, 'Homepage hero management must be restricted to website administrators.');
 
     const initialResponse = await fetch(`${baseUrl}/api/v1/public/overview`);
     assert.equal(initialResponse.status, 200);
     const initial = await initialResponse.json() as {
-      data: { siteContent: { hero: { headline: string; imageUrl: string | null } } | null };
+      data: {
+        siteContent: { hero: { headline: string; imageUrl: string | null } } | null;
+        heroBackgrounds: { images: Array<{ mediaId: number }> };
+      };
     };
     assert.equal(initial.data.siteContent?.hero.headline, 'Every Story Matters. Every Life Deserves Dignity.');
     assert.equal(initial.data.siteContent?.hero.imageUrl, null);
+    assert.deepEqual(initial.data.heroBackgrounds.images, []);
 
     const contentResponse = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
       headers: { Cookie: adminCookies.header() },
@@ -136,10 +173,9 @@ async function runSiteContentIntegration() {
 
     const uploadImage = async (name: string) => {
       const form = new FormData();
-      form.append('file', new Blob([
-        Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x04]),
-      ], { type: 'image/png' }), name);
+      form.append('file', new Blob([Buffer.from(pngHeader(1600, 900))], { type: 'image/png' }), name);
       form.append('scope', 'PUBLIC_SITE');
+      form.append('purpose', 'HERO_BACKGROUND');
       form.append('altText', 'Community members planning a local response together');
       const response = await fetch(`${baseUrl}/api/v1/media/upload`, {
         method: 'POST',
@@ -275,6 +311,222 @@ async function runSiteContentIntegration() {
     assert.equal(removeOldImage.status, 200, 'Unreferenced homepage media may be deleted safely');
     assert.equal((await fetch(new URL(secondImage.data.publicUrl, baseUrl))).status, 200);
 
+    const thirdImage = await uploadImage('homepage-third.png');
+    const disabledImage = await uploadImage('homepage-disabled.png');
+    const publishHero = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/publish`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [
+          {
+            mediaId: secondImage.data.id,
+            originalFilename: 'homepage-second.png',
+            altText: 'Community leaders meeting beneath the shade',
+            description: 'A wide establishing scene for the homepage.',
+            displayOrder: 0,
+            isActive: true,
+            focalX: 38,
+            focalY: 44,
+          },
+          {
+            mediaId: thirdImage.data.id,
+            originalFilename: 'homepage-third.png',
+            altText: 'Families working together in their community',
+            description: 'A second image in the published slideshow.',
+            displayOrder: 1,
+            isActive: true,
+            focalX: 62,
+            focalY: 52,
+          },
+          {
+            mediaId: disabledImage.data.id,
+            originalFilename: 'homepage-disabled.png',
+            altText: 'A photograph saved but not shown publicly',
+            description: 'Disabled photograph regression fixture.',
+            displayOrder: 2,
+            isActive: false,
+            focalX: 50,
+            focalY: 50,
+          },
+        ],
+      }),
+    });
+    assert.equal(publishHero.status, 200);
+
+    const [{ id: publishedCollectionId, createdBy, publishedBy, status: collectionStatus, isCurrent }] = await db.select({
+      id: schema.heroBackgroundCollections.id,
+      createdBy: schema.heroBackgroundCollections.createdBy,
+      publishedBy: schema.heroBackgroundCollections.publishedBy,
+      status: schema.heroBackgroundCollections.status,
+      isCurrent: schema.heroBackgroundCollections.isCurrent,
+    }).from(schema.heroBackgroundCollections)
+      .where(eq(schema.heroBackgroundCollections.isCurrent, true)).limit(1);
+    assert.ok(publishedCollectionId);
+    assert.equal(createdBy, adminUser.id);
+    assert.equal(publishedBy, adminUser.id);
+    assert.equal(collectionStatus, 'PUBLISHED');
+    assert.equal(isCurrent, true);
+
+    const heroMetadata = await db.select({
+      mediaId: schema.heroBackgroundItems.mediaId,
+      originalFilename: schema.heroBackgroundItems.originalFilename,
+      altText: schema.heroBackgroundItems.altText,
+      description: schema.heroBackgroundItems.description,
+      displayOrder: schema.heroBackgroundItems.displayOrder,
+      isActive: schema.heroBackgroundItems.isActive,
+      publicationStatus: schema.heroBackgroundItems.publicationStatus,
+      focalX: schema.heroBackgroundItems.focalX,
+      focalY: schema.heroBackgroundItems.focalY,
+      updatedBy: schema.heroBackgroundItems.updatedBy,
+      mimeType: schema.mediaFiles.mimeType,
+      sizeBytes: schema.mediaFiles.sizeBytes,
+      uploadedBy: schema.mediaFiles.uploadedBy,
+    }).from(schema.heroBackgroundItems)
+      .innerJoin(schema.mediaFiles, eq(schema.heroBackgroundItems.mediaId, schema.mediaFiles.id))
+      .where(eq(schema.heroBackgroundItems.collectionId, publishedCollectionId));
+    assert.equal(heroMetadata.length, 3);
+    assert.equal(heroMetadata[0].originalFilename, 'homepage-second.png');
+    assert.equal(heroMetadata[0].altText, 'Community leaders meeting beneath the shade');
+    assert.equal(heroMetadata[0].focalX, 38);
+    assert.equal(heroMetadata[0].focalY, 44);
+    assert.equal(heroMetadata[0].mimeType, 'image/png');
+    assert.ok(heroMetadata[0].sizeBytes > 0);
+    assert.equal(heroMetadata[0].uploadedBy, adminUser.id);
+    assert.equal(heroMetadata[0].updatedBy, adminUser.id);
+    assert.ok(heroMetadata.every((item) => item.publicationStatus === 'PUBLISHED'));
+    for (const mediaId of [secondImage.data.id, thirdImage.data.id, disabledImage.data.id]) {
+      const [media] = await db.select({
+        safeFilename: schema.mediaFiles.safeFilename,
+        originalFilename: schema.mediaFiles.originalFilename,
+      })
+        .from(schema.mediaFiles).where(eq(schema.mediaFiles.id, mediaId)).limit(1);
+      assert.ok(media);
+      assert.equal(media.originalFilename, mediaId === secondImage.data.id
+        ? 'homepage-second.png'
+        : mediaId === thirdImage.data.id ? 'homepage-third.png' : 'homepage-disabled.png');
+      await fs.access(path.join(process.env.PUBLIC_MEDIA_DIR!, media.safeFilename));
+    }
+
+    const publishedOverview = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const publishedOverviewJson = await publishedOverview.json() as {
+      data: {
+        heroBackgrounds: {
+          collectionId: number;
+          images: Array<{ mediaId: number; focalX: number }>;
+          fallbackImages: Array<{ mediaId: number }>;
+        };
+        siteContent: { hero: { headline: string; description: string; imageUrl: string | null } } | null;
+      };
+    };
+    assert.equal(publishedOverviewJson.data.heroBackgrounds.collectionId, publishedCollectionId);
+    assert.deepEqual(publishedOverviewJson.data.heroBackgrounds.images.map((item) => item.mediaId), [
+      secondImage.data.id,
+      thirdImage.data.id,
+    ]);
+    assert.equal(publishedOverviewJson.data.heroBackgrounds.images[0].focalX, 38);
+    assert.equal(publishedOverviewJson.data.siteContent?.hero.headline, 'A database-managed homepage headline');
+    assert.ok(publishedOverviewJson.data.siteContent?.hero.description);
+    assert.equal(publishedOverviewJson.data.siteContent?.hero.imageUrl, secondImage.data.publicUrl);
+    const disabledMedia = await db.select({ safeFilename: schema.mediaFiles.safeFilename })
+      .from(schema.mediaFiles).where(eq(schema.mediaFiles.id, disabledImage.data.id)).limit(1);
+    assert.equal((await fetch(`${baseUrl}/api/v1/media/public/${disabledMedia[0].safeFilename}`)).status, 404,
+      'Inactive hero photographs are not publicly served.');
+
+    const saveHeroDraft = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/draft`, {
+      method: 'PUT',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{
+          mediaId: thirdImage.data.id,
+          originalFilename: 'homepage-third.png',
+          altText: 'Families working together in their community',
+          description: 'A saved draft does not replace the live collection.',
+          displayOrder: 0,
+          isActive: true,
+          focalX: 74,
+          focalY: 48,
+        }],
+      }),
+    });
+    assert.equal(saveHeroDraft.status, 200);
+    const overviewWhileDraft = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const draftOverview = await overviewWhileDraft.json() as {
+      data: { heroBackgrounds: { images: Array<{ mediaId: number }> } };
+    };
+    assert.deepEqual(draftOverview.data.heroBackgrounds.images.map((item) => item.mediaId), [
+      secondImage.data.id,
+      thirdImage.data.id,
+    ], 'Unpublished draft edits must not change the live homepage.');
+
+    const publishReplacement = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/publish`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{
+          mediaId: thirdImage.data.id,
+          originalFilename: 'homepage-third.png',
+          altText: 'Families working together in their community',
+          description: 'Published replacement collection.',
+          displayOrder: 0,
+          isActive: true,
+          focalX: 74,
+          focalY: 48,
+        }],
+      }),
+    });
+    assert.equal(publishReplacement.status, 200);
+    const replacementOverview = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const replacementData = await replacementOverview.json() as {
+      data: { heroBackgrounds: { images: Array<{ mediaId: number; focalY: number }>; fallbackImages: Array<{ mediaId: number }> } };
+    };
+    assert.deepEqual(replacementData.data.heroBackgrounds.images.map((item) => item.mediaId), [thirdImage.data.id]);
+    assert.equal(replacementData.data.heroBackgrounds.images[0].focalY, 48);
+    assert.deepEqual(replacementData.data.heroBackgrounds.fallbackImages.map((item) => item.mediaId), [
+      secondImage.data.id,
+      thirdImage.data.id,
+    ], 'The previous published collection remains available as a fallback.');
+
+    const publishEmptyCollection = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/publish`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [] }),
+    });
+    assert.equal(publishEmptyCollection.status, 200);
+    const emptyCollectionOverview = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const emptyCollectionData = await emptyCollectionOverview.json() as {
+      data: { heroBackgrounds: { images: Array<{ mediaId: number }>; fallbackImages: Array<{ mediaId: number }> } };
+    };
+    assert.deepEqual(emptyCollectionData.data.heroBackgrounds.images, []);
+    assert.deepEqual(emptyCollectionData.data.heroBackgrounds.fallbackImages.map((item) => item.mediaId), [
+      thirdImage.data.id,
+    ], 'An empty latest collection must not hide the most recent usable published fallback.');
+
+    const republishReplacement = await fetch(`${baseUrl}/api/v1/admin/hero-background-media/publish`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [{
+          mediaId: thirdImage.data.id,
+          originalFilename: 'homepage-third.png',
+          altText: 'Families working together in their community',
+          description: 'Published replacement after empty collection.',
+          displayOrder: 0,
+          isActive: true,
+          focalX: 74,
+          focalY: 48,
+        }],
+      }),
+    });
+    assert.equal(republishReplacement.status, 200);
+    const restoredOverview = await fetch(`${baseUrl}/api/v1/public/overview`);
+    const restoredData = await restoredOverview.json() as {
+      data: { heroBackgrounds: { images: Array<{ mediaId: number }>; fallbackImages: Array<{ mediaId: number }> } };
+    };
+    assert.deepEqual(restoredData.data.heroBackgrounds.images.map((item) => item.mediaId), [thirdImage.data.id]);
+    assert.deepEqual(restoredData.data.heroBackgrounds.fallbackImages.map((item) => item.mediaId), [
+      thirdImage.data.id,
+    ], 'The fallback lookup skips an empty collection and retains the prior valid photos.');
+
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
     });
@@ -284,7 +536,11 @@ async function runSiteContentIntegration() {
       ['--import', 'tsx', 'tests/fixtures/site-content-restart-check.ts'],
       {
         cwd: process.cwd(),
-        env: { ...process.env, EXPECTED_HERO_IMAGE_ID: String(secondImage.data.id) },
+          env: {
+            ...process.env,
+            EXPECTED_HERO_IMAGE_ID: String(secondImage.data.id),
+            EXPECTED_HERO_BACKGROUND_IMAGE_ID: String(thirdImage.data.id),
+          },
         encoding: 'utf8',
       },
     );

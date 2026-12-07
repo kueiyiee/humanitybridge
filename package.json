@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "test:site-content": "node --import tsx --test tests/site-content.test.ts",
+    "test:hero-background": "node --import tsx --test tests/hero-background-validation.test.ts tests/publishing-centre-options.test.ts tests/site-content.test.ts",
     "test:startup": "node --import tsx --test tests/dev-server-port.test.ts tests/test-database-safety.test.ts",
     "test:public-content": "node --import tsx --test tests/public-content.test.ts",
     "test:financial-reports": "node --import tsx --test tests/financial-reports.test.ts",

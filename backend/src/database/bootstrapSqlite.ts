@@ -741,6 +741,41 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS hero_background_collections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      status TEXT NOT NULL DEFAULT 'DRAFT',
+      is_current INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      published_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      published_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS ix_hero_background_collections_current
+      ON hero_background_collections(status, is_current, published_at);
+    CREATE INDEX IF NOT EXISTS ix_hero_background_collections_owner
+      ON hero_background_collections(created_by, status);
+    CREATE TABLE IF NOT EXISTS hero_background_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      collection_id INTEGER NOT NULL REFERENCES hero_background_collections(id) ON DELETE CASCADE,
+      media_id INTEGER NOT NULL REFERENCES media_files(id),
+      original_filename TEXT NOT NULL,
+      alt_text TEXT NOT NULL,
+      description TEXT NOT NULL,
+      display_order INTEGER NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      publication_status TEXT NOT NULL DEFAULT 'DRAFT',
+      focal_x INTEGER NOT NULL DEFAULT 50,
+      focal_y INTEGER NOT NULL DEFAULT 50,
+      updated_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(collection_id, media_id),
+      UNIQUE(collection_id, display_order)
+    );
+    CREATE INDEX IF NOT EXISTS ix_hero_background_items_public
+      ON hero_background_items(collection_id, publication_status, is_active, display_order);
+
     CREATE TABLE IF NOT EXISTS bank_transfer_records (
       id INTEGER PRIMARY KEY AUTOINCREMENT, case_id INTEGER NOT NULL REFERENCES humanitarian_cases(id),
       beneficiary_name TEXT NOT NULL, bank_name TEXT NOT NULL, bank_reference TEXT NOT NULL,
@@ -1083,6 +1118,10 @@ export function ensureSqliteSchema(sqlite: DatabaseSync) {
   for (const [column, definition] of consentAdditiveColumns) {
     if (!consentColumns.some((item) => item.name === column)) {
       sqlite.exec(`ALTER TABLE story_consents ADD COLUMN ${column} ${definition}`);
+    }
+    const mediaColumns = sqlite.prepare('PRAGMA table_info(media_files)').all() as Array<{ name: string }>;
+    if (!mediaColumns.some((column) => column.name === 'original_filename')) {
+      sqlite.exec('ALTER TABLE media_files ADD COLUMN original_filename TEXT');
     }
   }
   sqlite.exec(`

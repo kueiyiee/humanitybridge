@@ -6,7 +6,9 @@ import {
   boolean,
   timestamp,
   int,
+  smallint,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/mysql-core';
 import { users } from './identity';
 
@@ -90,6 +92,7 @@ export const mediaFiles = mysqlTable('media_files', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
   storageScope: varchar('storage_scope', { length: 32 }).notNull(),
   safeFilename: varchar('safe_filename', { length: 255 }).notNull(),
+  originalFilename: varchar('original_filename', { length: 255 }),
   mimeType: varchar('mime_type', { length: 120 }).notNull(),
   sizeBytes: int('size_bytes').notNull(),
   uploadedBy: bigint('uploaded_by', { mode: 'number', unsigned: true })
@@ -98,6 +101,52 @@ export const mediaFiles = mysqlTable('media_files', {
   altText: varchar('alt_text', { length: 255 }),
   createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
 });
+
+export const heroBackgroundCollections = mysqlTable(
+  'hero_background_collections',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    status: varchar('status', { length: 16 }).notNull().default('DRAFT'),
+    isCurrent: boolean('is_current').notNull().default(false),
+    createdBy: bigint('created_by', { mode: 'number', unsigned: true }).notNull().references(() => users.id),
+    publishedBy: bigint('published_by', { mode: 'number', unsigned: true }).references(() => users.id),
+    createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).defaultNow().notNull(),
+    publishedAt: timestamp('published_at', { fsp: 3 }),
+  },
+  (table) => ({
+    currentIdx: index('ix_hero_background_collections_current').on(table.status, table.isCurrent, table.publishedAt),
+    ownerIdx: index('ix_hero_background_collections_owner').on(table.createdBy, table.status),
+  }),
+);
+
+export const heroBackgroundItems = mysqlTable(
+  'hero_background_items',
+  {
+    id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+    collectionId: bigint('collection_id', { mode: 'number', unsigned: true })
+      .notNull().references(() => heroBackgroundCollections.id, { onDelete: 'cascade' }),
+    mediaId: bigint('media_id', { mode: 'number', unsigned: true }).notNull().references(() => mediaFiles.id),
+    originalFilename: varchar('original_filename', { length: 255 }).notNull(),
+    altText: varchar('alt_text', { length: 255 }).notNull(),
+    description: text('description').notNull(),
+    displayOrder: int('display_order', { unsigned: true }).notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    publicationStatus: varchar('publication_status', { length: 16 }).notNull().default('DRAFT'),
+    focalX: smallint('focal_x', { unsigned: true }).notNull().default(50),
+    focalY: smallint('focal_y', { unsigned: true }).notNull().default(50),
+    updatedBy: bigint('updated_by', { mode: 'number', unsigned: true }).notNull().references(() => users.id),
+    createdAt: timestamp('created_at', { fsp: 3 }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).defaultNow().notNull(),
+  },
+  (table) => ({
+    collectionMediaUnique: uniqueIndex('ux_hero_background_items_collection_media').on(table.collectionId, table.mediaId),
+    collectionOrderUnique: uniqueIndex('ux_hero_background_items_collection_order').on(table.collectionId, table.displayOrder),
+    publicIdx: index('ix_hero_background_items_public').on(
+      table.collectionId, table.publicationStatus, table.isActive, table.displayOrder,
+    ),
+  }),
+);
 
 export const activityLogs = mysqlTable('activity_logs', {
   id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),

@@ -127,6 +127,13 @@
                         "when":  1796371200001,
                         "tag":  "0017_cms_content_versions",
                         "breakpoints":  true
+                    },
+                    {
+                        "idx":  18,
+                        "version":  "5",
+                        "when":  1796670000000,
+                        "tag":  "0018_hero_background_media",
+                        "breakpoints":  true
                     }
                 ]
 }

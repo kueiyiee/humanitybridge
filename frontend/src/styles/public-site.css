@@ -550,9 +550,57 @@
 }
 
 .hb-public-shell .hb-home .hb-home-hero {
+  position: relative;
+  isolation: isolate;
   border: 0 !important;
   background: linear-gradient(118deg, #07172d 0%, #0b2747 58%, #0a3547 100%) !important;
   color: #f7fbff !important;
+}
+
+.hb-home-hero-media {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(118deg, #07172d 0%, #0b2747 58%, #0a3547 100%);
+}
+
+.hb-home-hero-image {
+  position: absolute;
+  inset: -2%;
+  width: 104%;
+  height: 104%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.04) translateX(0);
+  transition: opacity 1.8s ease-in-out;
+}
+
+.hb-home-hero-image.is-active {
+  opacity: 1;
+  animation: hb-hero-ken-burns 18s ease-in-out infinite alternate;
+}
+
+.hb-home-hero-image.is-static,
+.hb-home-hero-image.is-static.is-active {
+  animation: none;
+  transform: none;
+  transition: none;
+}
+
+.hb-home-hero-shade {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(3 10 21 / 91%) 0%, rgb(3 10 21 / 76%) 48%, rgb(3 10 21 / 43%) 100%),
+    linear-gradient(0deg, rgb(3 10 21 / 22%), transparent 48%, rgb(3 10 21 / 15%));
+}
+
+@keyframes hb-hero-ken-burns {
+  from { transform: scale(1.04) translateX(0); }
+  to { transform: scale(1.1) translateX(-1.25%); }
 }
 
 .hb-public-shell .hb-home .hb-home-hero-inner {
@@ -677,6 +725,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hb-home-hero-image,
+  .hb-home-hero-image.is-active {
+    animation: none !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
   .hb-public-shell .hb-home .hb-home-primary-action,
   .hb-public-shell .hb-home .hb-home-secondary-action {
     transition: none;

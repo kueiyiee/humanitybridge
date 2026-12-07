@@ -18,6 +18,7 @@ import {
   getPublicImpactSummary,
   getPublicOverview,
   publicOverviewQueryKey,
+  type PublicOverviewResponse,
 } from '../../../services/publicContent';
 import { ResilientImage } from '../../../components/ResilientImage';
 import { MotionReveal } from '../../../components/motion/MotionPrimitives';
@@ -74,6 +75,71 @@ function getFundingProgress(raisedAmount: number, targetAmount: number): number 
 }
 
 const TRUST_PRINCIPLE_ICONS = [BookOpenCheck, BadgeCheck, CircleDollarSign, ShieldCheck];
+type HeroBackgroundPhoto = PublicOverviewResponse['heroBackgrounds']['images'][number];
+
+function HomepageHeroBackground({
+  collectionId,
+  images,
+  fallbackImages,
+}: {
+  collectionId: number | null;
+  images: HeroBackgroundPhoto[];
+  fallbackImages: HeroBackgroundPhoto[];
+}) {
+  const [imageIndex, setImageIndex] = React.useState(0);
+  const [reducedMotion, setReducedMotion] = React.useState(false);
+  const [failedMediaIds, setFailedMediaIds] = React.useState<Set<number>>(() => new Set());
+
+  React.useEffect(() => {
+    setFailedMediaIds(new Set());
+    setImageIndex(0);
+  }, [collectionId]);
+
+  React.useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updatePreference = () => setReducedMotion(preference.matches);
+    updatePreference();
+    preference.addEventListener('change', updatePreference);
+    return () => preference.removeEventListener('change', updatePreference);
+  }, []);
+
+  const availableCurrent = images.filter((image) => !failedMediaIds.has(image.mediaId));
+  const availableFallback = fallbackImages.filter((image) => !failedMediaIds.has(image.mediaId));
+  const slides = availableCurrent.length ? availableCurrent : availableFallback;
+
+  React.useEffect(() => {
+    setImageIndex((current) => slides.length ? current % slides.length : 0);
+    if (reducedMotion || slides.length < 2) return;
+    const timer = window.setInterval(() => {
+      setImageIndex((current) => (current + 1) % slides.length);
+    }, 7500);
+    return () => window.clearInterval(timer);
+  }, [reducedMotion, slides.length]);
+
+  if (!slides.length) return null;
+  const activeImage = slides[imageIndex] ?? slides[0];
+
+  return (
+    <div
+      className="hb-home-hero-media"
+      role={activeImage.altText ? 'img' : undefined}
+      aria-label={activeImage.altText || undefined}
+    >
+      {slides.map((image, index) => (
+        <img
+          key={image.mediaId}
+          src={image.url}
+          alt=""
+          aria-hidden="true"
+          className={`hb-home-hero-image${index === imageIndex ? ' is-active' : ''}${reducedMotion ? ' is-static' : ''}`}
+          style={{ objectPosition: `${image.focalX}% ${image.focalY}%` }}
+          onError={() => setFailedMediaIds((current) => new Set(current).add(image.mediaId))}
+        />
+      ))}
+      <div className="hb-home-hero-shade" />
+    </div>
+  );
+}
 
 function SectionHeading({
   eyebrow,
@@ -192,7 +258,12 @@ export function HomePage() {
     <div className="hb-home">
       {(overviewLoading || overviewError || siteContent) && (
       <section className="hb-home-hero overflow-hidden">
-        <div className="hb-home-hero-inner mx-auto flex max-w-7xl flex-col px-5 sm:px-8 lg:px-10">
+        <HomepageHeroBackground
+          collectionId={overview?.heroBackgrounds.collectionId ?? null}
+          images={overview?.heroBackgrounds.images ?? []}
+          fallbackImages={overview?.heroBackgrounds.fallbackImages ?? []}
+        />
+        <div className="hb-home-hero-inner relative z-10 mx-auto flex max-w-7xl flex-col px-5 sm:px-8 lg:px-10">
           {overviewLoading ? (
             <div className="grid gap-4" aria-label="Loading homepage content" aria-busy="true">
               <div className="h-6 w-56 animate-pulse rounded-full bg-slate-200" />

@@ -24,6 +24,7 @@ import {
   verifiedSuccessfulDonationCondition,
 } from '../services/campaignFinance';
 import { getPublicSiteContent } from '../services/publicSiteContent';
+import { getPublicHeroBackgrounds } from '../services/heroBackgrounds';
 import {
   parsePublicPage,
   publicActiveCampaignCondition,
@@ -220,7 +221,7 @@ router.get(
       )?.confirmedAmount || 0,
     }));
 
-    const [settingsRows, siteContent] = await Promise.all([
+    const [settingsRows, siteContent, heroBackgrounds] = await Promise.all([
       db.select()
         .from(schema.systemSettings)
         .where(and(
@@ -228,6 +229,7 @@ router.get(
           sql`${schema.systemSettings.settingKey} <> 'public_site_content'`,
         )),
       getPublicSiteContent(),
+      getPublicHeroBackgrounds(),
     ]);
     const settings = Object.fromEntries(settingsRows.map((s) => [s.settingKey, s.settingValue]));
 
@@ -246,6 +248,7 @@ router.get(
         featuredCampaigns,
         settings,
         siteContent,
+        heroBackgrounds,
       },
     });
   }),

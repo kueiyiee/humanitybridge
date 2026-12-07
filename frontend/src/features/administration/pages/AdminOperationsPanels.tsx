@@ -2126,6 +2126,22 @@ export function AdminCampaignsPanel() {
     }
   };
 
+  const deleteCampaignDraft = async (campaignId: number) => {
+    setBusyId(campaignId);
+    setMessage(null);
+    setErrorMessage(null);
+    try {
+      const response = await apiRequest(`/admin/campaigns/${campaignId}`, { method: 'DELETE' });
+      setMessage(response.message);
+      if (editingCampaignId === campaignId) resetComposer();
+      await qc.invalidateQueries({ queryKey: ['admin-campaigns'] });
+    } catch (deleteError) {
+      setErrorMessage(deleteError instanceof Error ? deleteError.message : 'Campaign draft could not be deleted.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const assignCampaignCoordinator = async (campaignId: number, currentCoordinatorId: number | null) => {
     const selectedCoordinator = Number(assignmentByCampaign[campaignId]);
     const reason = (assignmentReasonByCampaign[campaignId] || '').trim();
@@ -2493,13 +2509,15 @@ export function AdminCampaignsPanel() {
                       </td>
                       <td className="px-4 py-4">
                         <div className="flex min-w-[160px] flex-col items-start gap-2">
-                          {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => editCampaignDraft(campaign)} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Edit draft</button>}
+                          {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => editCampaignDraft(campaign)} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">View / edit draft</button>}
+                          {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => window.confirm(`Delete the draft "${campaign.title}"? This removes it from the workspace.`) && void deleteCampaignDraft(campaign.id)} className="text-xs font-semibold text-rose-700 disabled:opacity-50 dark:text-rose-300">Delete draft</button>}
                           {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'PENDING_APPROVAL')} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Submit for approval</button>}
                           {canApproveCampaigns && campaign.status === 'PENDING_APPROVAL' && campaign.reviewerId === user?.id && <>
                             <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'APPROVED', { reviewNotes: 'Approved by the assigned campaign reviewer.' })} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Approve</button>
                             <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'DRAFT', { reviewNotes: 'Returned for revision by the assigned reviewer.' })} className="text-xs font-semibold text-amber-700 disabled:opacity-50 dark:text-amber-300">Request revision</button>
                           </>}
-                          {canPublishCampaigns && campaign.status === 'APPROVED' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'ACTIVE')} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Publish / schedule</button>}
+                          {canPublishCampaigns && campaign.status === 'APPROVED' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'ACTIVE')} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Publish campaign</button>}
+                          {['ACTIVE', 'COMPLETED'].includes(campaign.status) && <a href={`/campaigns/${campaign.slug}`} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-[#123F69] dark:text-[#00BCEB]">View public campaign</a>}
                           {canManageCampaigns && campaign.status === 'ACTIVE' && <>
                             <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'PAUSED')} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Pause</button>
                             <input aria-label={`Completion rationale for ${campaign.title}`} value={completionReasonByCampaign[campaign.id] || ''}

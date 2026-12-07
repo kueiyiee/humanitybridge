@@ -200,6 +200,9 @@ async function runContentLifecycle() {
     assert.equal(unpublish.status, 200);
     const privateResponse = await fetch(`${baseUrl}/cms-content/GENERAL_POST/${created.data.slug}`);
     assert.equal(privateResponse.status, 404, 'Unpublished content must disappear from public detail routes.');
+    assert.equal((await transition('PUBLISHED', 'Republishing after hiding.')).status, 200);
+    const restoredPublicResponse = await fetch(`${baseUrl}/cms-content/GENERAL_POST/${created.data.slug}`);
+    assert.equal(restoredPublicResponse.status, 200, 'Approved hidden content can be shown publicly again.');
 
     assert.equal((await transition('ARCHIVED', 'Archive after unpublishing.')).status, 200);
     assert.equal((await transition('DRAFT')).status, 200);

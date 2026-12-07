@@ -1039,6 +1039,7 @@ export const mediaFiles = sqliteTable('media_files', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   storageScope: text('storage_scope').notNull(),
   safeFilename: text('safe_filename').notNull(),
+  originalFilename: text('original_filename'),
   mimeType: text('mime_type').notNull(),
   sizeBytes: integer('size_bytes').notNull(),
   uploadedBy: integer('uploaded_by')
@@ -1047,6 +1048,52 @@ export const mediaFiles = sqliteTable('media_files', {
   altText: text('alt_text'),
   createdAt: text('created_at').notNull(),
 });
+
+export const heroBackgroundCollections = sqliteTable(
+  'hero_background_collections',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    status: text('status').notNull().default('DRAFT'),
+    isCurrent: integer('is_current', { mode: 'boolean' }).notNull().default(false),
+    createdBy: integer('created_by').notNull().references(() => users.id),
+    publishedBy: integer('published_by').references(() => users.id),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+    publishedAt: text('published_at'),
+  },
+  (table) => ({
+    currentIdx: index('ix_hero_background_collections_current').on(table.status, table.isCurrent, table.publishedAt),
+    ownerIdx: index('ix_hero_background_collections_owner').on(table.createdBy, table.status),
+  }),
+);
+
+export const heroBackgroundItems = sqliteTable(
+  'hero_background_items',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    collectionId: integer('collection_id').notNull()
+      .references(() => heroBackgroundCollections.id, { onDelete: 'cascade' }),
+    mediaId: integer('media_id').notNull().references(() => mediaFiles.id),
+    originalFilename: text('original_filename').notNull(),
+    altText: text('alt_text').notNull(),
+    description: text('description').notNull(),
+    displayOrder: integer('display_order').notNull(),
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    publicationStatus: text('publication_status').notNull().default('DRAFT'),
+    focalX: integer('focal_x').notNull().default(50),
+    focalY: integer('focal_y').notNull().default(50),
+    updatedBy: integer('updated_by').notNull().references(() => users.id),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    collectionMediaUnique: uniqueIndex('ux_hero_background_items_collection_media').on(table.collectionId, table.mediaId),
+    collectionOrderUnique: uniqueIndex('ux_hero_background_items_collection_order').on(table.collectionId, table.displayOrder),
+    publicIdx: index('ix_hero_background_items_public').on(
+      table.collectionId, table.publicationStatus, table.isActive, table.displayOrder,
+    ),
+  }),
+);
 
 export const bankTransferRecords = sqliteTable(
   'bank_transfer_records',

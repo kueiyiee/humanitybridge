@@ -10,9 +10,10 @@ import { type AuthenticatedRequest, requireAuth } from '../middleware/auth';
 import { AppError, asyncHandler } from '../middleware/errorHandler';
 import { signHmac, verifyHmac } from '../utils/crypto';
 import { DASHBOARD_ROLES, hasPermission } from '../../../packages/shared/types/index';
-import { hasValidMagicSignature } from '../utils/fileValidation';
+import { getImageDimensions, hasValidMagicSignature, validateHeroImageDimensions } from '../utils/fileValidation';
 import { deletePublicMedia, readPublicMedia, storePublicMedia } from '../services/mediaStorage';
 import { getAdminSiteContent, getPublicSiteContent } from '../services/publicSiteContent';
+import { getPublicHeroBackgrounds } from '../services/heroBackgrounds';
 import { PUBLIC_SITE_CONTENT_SETTING_KEY } from '../../../packages/shared/contracts/siteContent';
 
 const router = Router();
@@ -118,6 +119,10 @@ router.post(
     if (!hasValidMagicSignature(req.file.buffer, req.file.mimetype)) {
       throw new AppError(400, 'File content signature does not match declared MIME type');
     }
+    if (requestedScope === 'PUBLIC_SITE' && req.body?.purpose === 'HERO_BACKGROUND' &&
+      !validateHeroImageDimensions(getImageDimensions(req.file.buffer, req.file.mimetype))) {
+      throw new AppError(400, 'Hero photographs must be valid images between 640x360 and 12,000x8,000 pixels, with a maximum of 60 megapixels.');
+    }
 
     const scope = requestedScope || 'PRIVATE_CASE_EVIDENCE';
     const hasCampaignPermission = hasPermission(req.user!.role, 'admin:campaigns:manage');
@@ -201,6 +206,7 @@ router.post(
       await db.insert(schema.mediaFiles).values({
         storageScope: scope,
         safeFilename,
+        originalFilename: path.basename(req.file.originalname).slice(0, 255),
         mimeType: req.file.mimetype,
         sizeBytes: req.file.size,
         uploadedBy: req.user!.id,
@@ -238,6 +244,7 @@ router.post(
         id: fileRecord.id,
         storageScope: scope,
         safeFilename,
+        originalFilename: fileRecord.originalFilename,
         publicUrl,
       },
     });
@@ -337,8 +344,13 @@ router.get(
           .limit(1);
         if (!publicCampaign[0]) throw new AppError(404, 'Campaign image is not approved for public publication');
       } else if (media.storageScope === 'PUBLIC_SITE') {
-        const content = await getPublicSiteContent();
-        if (!content || content.hero.imageMediaId !== media.id) {
+        const [content, heroBackgrounds] = await Promise.all([
+          getPublicSiteContent(),
+          getPublicHeroBackgrounds(),
+        ]);
+        const heroCollectionReference = [...heroBackgrounds.images, ...heroBackgrounds.fallbackImages]
+          .some((image) => image.mediaId === media.id);
+        if ((!content || content.hero.imageMediaId !== media.id) && !heroCollectionReference) {
           throw new AppError(404, 'Website image is not currently approved for public publication');
         }
       } else {
@@ -387,6 +399,7 @@ router.get(
       !hasPermission(req.user!.role, 'admin:news:manage') &&
       !hasPermission(req.user!.role, 'admin:news:publish') &&
       !canManageCampaigns &&
+      !canManageSiteContent &&
       !hasPermission(req.user!.role, 'coordinator:content:submit')) {
       throw new AppError(403, 'You are not authorised to browse the public media library');
     }
@@ -463,6 +476,23 @@ router.get(
           .where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY))
           .limit(1)
       : [];
+    const heroMediaIds = filtered
+      .filter((file) => file.storageScope === 'PUBLIC_SITE')
+      .map((file) => file.id);
+    const heroBackgroundUses = heroMediaIds.length
+      ? await db.select({
+          mediaId: schema.heroBackgroundItems.mediaId,
+          status: schema.heroBackgroundItems.publicationStatus,
+          isActive: schema.heroBackgroundItems.isActive,
+          collectionStatus: schema.heroBackgroundCollections.status,
+          isCurrent: schema.heroBackgroundCollections.isCurrent,
+        }).from(schema.heroBackgroundItems)
+          .innerJoin(
+            schema.heroBackgroundCollections,
+            eq(schema.heroBackgroundItems.collectionId, schema.heroBackgroundCollections.id),
+          )
+          .where(inArray(schema.heroBackgroundItems.mediaId, heroMediaIds))
+      : [];
     const siteContent = siteContentRecord
       ? getAdminSiteContent(siteContentRecord.settingValue)
       : null;
@@ -484,18 +514,23 @@ router.get(
           Boolean(content.attachmentsJson?.includes(`/api/v1/media/public/${file.safeFilename}`)),
         );
         const usedInSite = siteContent?.hero.imageMediaId === file.id;
+        const heroUse = heroBackgroundUses.filter((item) => item.mediaId === file.id);
+        const usedInHeroBackground = heroUse.length > 0;
         return {
           ...file,
           publicUrl: `/api/v1/media/public/${file.safeFilename}`,
-          usageCount: uses.length + campaignReferences.length + contentReferences.length + (usedInSite ? 1 : 0),
+          usageCount: uses.length + campaignReferences.length + contentReferences.length +
+            (usedInSite ? 1 : 0) + heroUse.length,
           usedInPublishedContent: uses.some((use) => use.storyStatus === 'PUBLISHED') ||
             campaignReferences.some((use) => use.status === 'ACTIVE' && use.deletedAt === null) ||
             contentReferences.some((use) => ['PUBLISHED', 'SCHEDULED'].includes(use.status)) ||
-            (usedInSite && Boolean(siteContentRecord?.isPublic)),
+            (usedInSite && Boolean(siteContentRecord?.isPublic)) ||
+            heroUse.some((item) => item.collectionStatus === 'PUBLISHED' && item.status === 'PUBLISHED' && item.isActive),
           stories: uses.map((use) => ({ id: use.storyId, title: use.storyTitle, status: use.storyStatus })),
           campaigns: campaignReferences.map(({ id, title, status }) => ({ id, title, status })),
           content: contentReferences.map(({ id, title, status }) => ({ id, title, status })),
           usedInSite,
+          usedInHeroBackground,
         };
       }),
     });
@@ -527,7 +562,7 @@ router.delete(
     if (!canManageFile) throw new AppError(403, 'You are not authorised to remove this public media file');
 
     const publicUrl = `/api/v1/media/public/${file.safeFilename}`;
-    const [storyCover, storyGallery, campaignReference, contentReference, siteContentRecord] = await Promise.all([
+    const [storyCover, storyGallery, campaignReference, contentReference, siteContentRecord, heroBackgroundReference] = await Promise.all([
       db.select({ id: schema.stories.id }).from(schema.stories)
         .where(eq(schema.stories.coverImageUrl, publicUrl)).limit(1),
       db.select({ id: schema.storyMedia.id }).from(schema.storyMedia)
@@ -548,6 +583,10 @@ router.delete(
         .from(schema.systemSettings)
         .where(eq(schema.systemSettings.settingKey, PUBLIC_SITE_CONTENT_SETTING_KEY))
         .limit(1),
+      db.select({ id: schema.heroBackgroundItems.id })
+        .from(schema.heroBackgroundItems)
+        .where(eq(schema.heroBackgroundItems.mediaId, mediaId))
+        .limit(1),
     ]);
     const siteContent = siteContentRecord[0]
       ? getAdminSiteContent(siteContentRecord[0].settingValue)
@@ -557,6 +596,7 @@ router.delete(
       storyGallery.length ||
       campaignReference.length ||
       contentReference.length ||
+      heroBackgroundReference.length ||
       siteContent?.hero.imageMediaId === file.id
     ) {
       throw new AppError(409, 'This image is still referenced by content. Replace or remove those references before deleting it.');

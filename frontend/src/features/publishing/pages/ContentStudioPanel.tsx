@@ -707,13 +707,15 @@ export function ContentStudioPanel({
                               </>}
                               {['PENDING_REVIEW', 'APPROVED'].includes(record.status) && <button type="button" className={buttonClass} onClick={() => transition(record, 'DRAFT')}>Return to draft</button>}
                               {record.status === 'APPROVED' && canPublish && <>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>
+                                <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>
+                                  {record.publishedAt ? 'Unhide from public site' : 'Publish Now'}
+                                </button>
                                 <button type="button" className={buttonClass} onClick={() => transition(record, 'SCHEDULED')}>Schedule</button>
                               </>}
                               {record.status === 'SCHEDULED' && canPublish && <button type="button" className={buttonClass} onClick={() => transition(record, 'PUBLISHED', true)}>Publish Now</button>}
                               {record.status === 'PUBLISHED' && canPublish && <>
                                 <a className={buttonClass} href={`/${CMS_CONTENT_SECTIONS[record.type].path}/${record.slug}`} target="_blank" rel="noopener noreferrer">View public page</a>
-                                <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}>Hide from public site</button>
+                                <button type="button" className={buttonClass} onClick={() => transition(record, 'APPROVED', true)}>Hide post from public site</button>
                               </>}
                               {['DRAFT', 'REJECTED', 'ARCHIVED'].includes(record.status) && <button type="button" className={`${buttonClass} text-rose-600`} onClick={() => {
                                 if (window.confirm(`Delete “${record.title}” from the content workspace?`)) deleteMutation.mutate(record.id);

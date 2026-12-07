@@ -7,6 +7,14 @@ function developmentSecret(value: string | undefined): string {
   return value || (isProduction ? '' : crypto.randomBytes(32).toString('hex'));
 }
 
+function positiveConfigInteger(value: string | undefined, fallback: number, name: string, maximum: number): number {
+  const parsed = value === undefined || value.trim() === '' ? fallback : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
+    throw new Error(`${name} must be a whole number between 1 and ${maximum}.`);
+  }
+  return parsed;
+}
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
@@ -19,6 +27,12 @@ export const env = {
   mfaEncryptionKey: process.env.MFA_ENCRYPTION_KEY || '',
   paymentProvider: process.env.PAYMENT_PROVIDER || 'disabled',
   sessionTtlHours: Number(process.env.SESSION_TTL_HOURS || 24),
+  heroBackgroundMaxActivePhotos: positiveConfigInteger(
+    process.env.HERO_BACKGROUND_MAX_ACTIVE_PHOTOS,
+    6,
+    'HERO_BACKGROUND_MAX_ACTIVE_PHOTOS',
+    24,
+  ),
   cookieSecure: isProduction || process.env.COOKIE_SECURE === 'true',
   privateStorageDir: path.resolve(process.cwd(), process.env.PRIVATE_STORAGE_DIR || 'storage/private'),
   publicMediaDir: path.resolve(process.cwd(), process.env.PUBLIC_MEDIA_DIR || 'storage/public'),

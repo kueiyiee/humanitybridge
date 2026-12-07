@@ -72,7 +72,7 @@ function permissionsForItems(items: DashboardNavItem[]): string[] {
 
 export const ADMIN_NAV: DashboardNavItem[] = [
   { id: 'overview', label: 'Executive Overview', icon: <LayoutDashboard className="h-4 w-4" />, permission: 'admin:dashboard:read' },
-  { id: 'publishing-centre', label: 'Unified Publishing Centre', icon: <BookOpen className="h-4 w-4" />, permissions: PUBLISHING_NAV_PERMISSIONS },
+  { id: 'publishing-centre', label: 'Publishing & Campaigns', icon: <BookOpen className="h-4 w-4" />, permissions: PUBLISHING_NAV_PERMISSIONS },
   { id: 'community-centre', label: 'Community & Engagement Centre', icon: <MessageCircle className="h-4 w-4" />, permissions: permissionsForItems(COMMUNITY_MODULES) },
   { id: 'finance-centre', label: 'Finance & Contributions Centre', icon: <Landmark className="h-4 w-4" />, permissions: permissionsForItems(FINANCE_MODULES) },
   { id: 'people-centre', label: 'People & Operations Centre', icon: <Users className="h-4 w-4" />, permissions: permissionsForItems(PEOPLE_MODULES) },

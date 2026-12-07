@@ -16,6 +16,7 @@ import {
   PUBLIC_SITE_CONTENT_SETTING_KEY,
   publicSiteContentSchema,
 } from '../../../packages/shared/contracts/siteContent';
+import { heroBackgroundCollectionSchema } from '../../../packages/shared/contracts/heroBackground';
 import {
   ARTICLE_STATUSES,
   COMMUNICATION_PRIORITIES,
@@ -42,6 +43,11 @@ import { invalidateImpactSummaryCache } from '../services/impactReporting';
 import { getStoryPublicationBlockers } from '../utils/storySafeguarding';
 import { getCampaignFinanceSummaries } from '../services/campaignFinance';
 import { getAdminSiteContent } from '../services/publicSiteContent';
+import {
+  getHeroBackgroundAdminState,
+  publishHeroBackgroundCollection,
+  saveHeroBackgroundDraft,
+} from '../services/heroBackgrounds';
 
 const router = Router();
 
@@ -149,7 +155,7 @@ function getAdminPermission(req: AuthenticatedRequest): string | undefined {
   if (path.startsWith('/safeguarding') || path.startsWith('/privacy-requests')) {
     return 'admin:safeguarding:manage';
   }
-  if (path.startsWith('/site-content')) return 'admin:settings:manage';
+  if (path.startsWith('/site-content') || path.startsWith('/hero-background-media')) return 'admin:settings:manage';
   if (path === '/settings') return 'admin:settings:manage';
   if (path === '/audit-logs') return 'admin:audit:read';
   return undefined;
@@ -2973,6 +2979,35 @@ router.post(
   }),
 );
 
+router.delete('/campaigns/:id', asyncHandler(async (req: AuthenticatedRequest, res) => {
+  const campaignId = Number(req.params.id);
+  if (!Number.isSafeInteger(campaignId) || campaignId < 1) throw new AppError(400, 'Invalid campaign ID');
+  const [campaign] = await db.select().from(schema.campaigns)
+    .where(and(eq(schema.campaigns.id, campaignId), isNull(schema.campaigns.deletedAt)))
+    .limit(1);
+  if (!campaign) throw new AppError(404, 'Campaign not found');
+  if (campaign.status !== 'DRAFT') {
+    throw new AppError(409, 'Only campaign drafts can be deleted. Submitted and published campaigns must be retained for their review and audit history.');
+  }
+
+  const deletedAt = nowUtc();
+  const updateResult = await db.update(schema.campaigns).set({ deletedAt, updatedAt: deletedAt })
+    .where(and(eq(schema.campaigns.id, campaignId), eq(schema.campaigns.status, 'DRAFT'), isNull(schema.campaigns.deletedAt)));
+  const affectedRows = (updateResult as unknown as { affectedRows?: number; changes?: number }).affectedRows
+    ?? (updateResult as unknown as { affectedRows?: number; changes?: number }).changes;
+  if (affectedRows === 0) throw new AppError(409, 'This campaign changed while it was being deleted. Refresh and try again.');
+  await writeAuditLog({
+    actorUserId: req.user!.id,
+    actorRole: req.user!.role,
+    action: 'ADMIN_CAMPAIGN_DELETED',
+    resourceType: 'campaign',
+    resourceId: campaignId,
+    details: { title: campaign.title, status: campaign.status },
+    ipAddress: req.ip,
+  });
+  return res.json({ success: true, message: 'Campaign draft removed from the workspace.', data: { id: campaignId } });
+}));
+
 router.patch('/campaigns/:id/assign-coordinator', asyncHandler(async (req: AuthenticatedRequest, res) => {
   const campaignId = Number(req.params.id);
   const coordinatorId = Number(req.body?.coordinatorId);
@@ -4998,6 +5033,69 @@ router.put(
       success: true,
       message: 'Public website content saved.',
       data: { updatedAt: ts },
+    });
+  }),
+);
+
+router.get(
+  '/hero-background-media',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const data = await getHeroBackgroundAdminState(req.user!.id);
+    return res.json({
+      success: true,
+      message: 'Homepage hero background collections loaded.',
+      data,
+    });
+  }),
+);
+
+router.put(
+  '/hero-background-media/draft',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const parsed = heroBackgroundCollectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new AppError(400, parsed.error.issues[0]?.message || 'Homepage hero photographs are invalid.');
+    }
+    await saveHeroBackgroundDraft(req.user!.id, parsed.data.items);
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'HERO_BACKGROUND_DRAFT_SAVED',
+      resourceType: 'hero_background_collection',
+      details: { photographCount: parsed.data.items.length },
+      ipAddress: req.ip,
+    });
+    return res.json({
+      success: true,
+      message: 'Homepage hero photograph draft saved.',
+      data: await getHeroBackgroundAdminState(req.user!.id),
+    });
+  }),
+);
+
+router.post(
+  '/hero-background-media/publish',
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const parsed = heroBackgroundCollectionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new AppError(400, parsed.error.issues[0]?.message || 'Homepage hero photographs are invalid.');
+    }
+    await publishHeroBackgroundCollection(req.user!.id, parsed.data.items);
+    await writeAuditLog({
+      actorUserId: req.user!.id,
+      actorRole: req.user!.role,
+      action: 'HERO_BACKGROUND_COLLECTION_PUBLISHED',
+      resourceType: 'hero_background_collection',
+      details: {
+        photographCount: parsed.data.items.length,
+        activePhotographCount: parsed.data.items.filter((item) => item.isActive).length,
+      },
+      ipAddress: req.ip,
+    });
+    return res.json({
+      success: true,
+      message: 'Homepage hero photograph collection published.',
+      data: await getHeroBackgroundAdminState(req.user!.id),
     });
   }),
 );

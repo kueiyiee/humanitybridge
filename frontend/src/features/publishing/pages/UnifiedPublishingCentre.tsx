@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { CmsContentType } from '../../../../../packages/shared/types/index';
-import { BookOpen, Sparkles } from 'lucide-react';
+import { BookOpen, FileText, Plus, Sparkles } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 
 const ContentStudioPanel = lazy(() =>
@@ -12,13 +12,17 @@ const AdminCampaignsPanel = lazy(() =>
 const AdminStoriesPanel = lazy(() =>
   import('../../administration/pages/AdminOperationsPanels').then((module) => ({ default: module.AdminStoriesPanel })),
 );
+const HeroBackgroundMediaPanel = lazy(() =>
+  import('./HeroBackgroundMediaPanel').then((module) => ({ default: module.HeroBackgroundMediaPanel })),
+);
 
 export type PublishingCategoryId =
   | 'general-post'
   | 'news-announcement'
   | 'story'
   | 'campaigns'
-  | 'community-update';
+  | 'community-update'
+  | 'hero-background-media';
 
 interface PublishingCategory {
   id: PublishingCategoryId;
@@ -32,6 +36,7 @@ export const PUBLISHING_CATEGORIES: PublishingCategory[] = [
   { id: 'story', label: 'Story', permissions: ['admin:stories:moderate'] },
   { id: 'campaigns', label: 'Campaigns', permissions: ['admin:campaigns:manage'] },
   { id: 'community-update', label: 'Community Update', permissions: ['admin:news:manage'] },
+  { id: 'hero-background-media', label: 'Hero Background Media', permissions: ['admin:settings:manage'] },
 ];
 
 export const PUBLISHING_NAV_PERMISSIONS = Array.from(
@@ -118,6 +123,8 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
         return contentStudio(['NEWS_ANNOUNCEMENT', 'ANNOUNCEMENT']);
       case 'community-update':
         return contentStudio(['COMMUNITY_UPDATE']);
+      case 'hero-background-media':
+        return <HeroBackgroundMediaPanel />;
     }
   };
 
@@ -128,11 +135,11 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
     <div className="space-y-6">
       <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#0D223D] sm:p-6">
         <p className="text-xs font-bold uppercase tracking-[0.15em] text-cyan-800 dark:text-cyan-300">Content & Publishing</p>
-        <h1 className="mt-2 font-editorial text-2xl font-semibold text-slate-950 dark:text-white sm:text-3xl">Unified Publishing Centre</h1>
+        <h1 className="mt-2 font-editorial text-2xl font-semibold text-slate-950 dark:text-white sm:text-3xl">Publishing & Campaigns Centre</h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
-          Create, review, manage and publish HumanityBridge SS content from one workspace.
+          Create, review, publish, hide and manage posts and campaigns from one workspace.
         </p>
-        <div className="mt-5 max-w-2xl">
+        <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <label htmlFor="publishing-category" className="space-y-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
             Choose what you want to publish
             <select
@@ -147,7 +154,18 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
                 : availableCategories.map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}
             </select>
           </label>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Choose a content type to open its workspace immediately. You can switch types here at any time.</p>
+          <div className="flex flex-wrap gap-2">
+            {availableCategories.some((category) => category.id === 'general-post') && (
+              <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#0B1F3A] px-4 text-sm font-semibold text-white dark:bg-[#00BCEB] dark:text-[#071324]" onClick={() => selectWorkspace('general-post')}>
+                <FileText className="h-4 w-4" aria-hidden="true" /> Create post
+              </button>
+            )}
+            {availableCategories.some((category) => category.id === 'campaigns') && (
+              <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#0B1F3A] px-4 text-sm font-semibold text-white dark:bg-[#00BCEB] dark:text-[#071324]" onClick={() => selectWorkspace('campaigns')}>
+                <Plus className="h-4 w-4" aria-hidden="true" /> Create campaign
+              </button>
+            )}
+          </div>
         </div>
       </header>
 

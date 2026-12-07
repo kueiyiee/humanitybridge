@@ -22,11 +22,23 @@ try {
   const overviewResponse = await fetch(`${baseUrl}/api/v1/public/overview`);
   assert.equal(overviewResponse.status, 200);
   const overview = await overviewResponse.json() as {
-    data: { siteContent: { hero: { imageMediaId: number; imageUrl: string | null } } | null };
+    data: {
+      siteContent: { hero: { imageMediaId: number; imageUrl: string | null } } | null;
+      heroBackgrounds: {
+        images: Array<{ mediaId: number; url: string }>;
+        fallbackImages: Array<{ mediaId: number }>;
+      };
+    };
   };
   const hero = overview.data.siteContent?.hero;
   assert.equal(hero?.imageMediaId, imageId);
   assert.ok(hero?.imageUrl);
+  const expectedBackgroundImageId = Number(process.env.EXPECTED_HERO_BACKGROUND_IMAGE_ID);
+  assert.ok(Number.isSafeInteger(expectedBackgroundImageId) && expectedBackgroundImageId > 0);
+  const publishedBackground = overview.data.heroBackgrounds.images.find((image) =>
+    image.mediaId === expectedBackgroundImageId,
+  );
+  assert.ok(publishedBackground, 'The published hero background collection survives a fresh application process.');
 
   const [media] = await db.select({
     safeFilename: schema.mediaFiles.safeFilename,
@@ -42,6 +54,8 @@ try {
 
   const imageResponse = await fetch(new URL(hero!.imageUrl!, baseUrl));
   assert.equal(imageResponse.status, 200);
+  const backgroundResponse = await fetch(new URL(publishedBackground.url, baseUrl));
+  assert.equal(backgroundResponse.status, 200);
   console.log('SITE_CONTENT_PROCESS_RESTART_CHECK_PASSED');
 } finally {
   await new Promise<void>((resolve, reject) => {

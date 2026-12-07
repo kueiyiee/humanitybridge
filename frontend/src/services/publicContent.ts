@@ -34,6 +34,28 @@ export interface PublicOverviewResponse {
   }>;
   settings: Record<string, string>;
   siteContent: PublicSiteContentResponse | null;
+  heroBackgrounds: {
+    collectionId: number | null;
+    publishedAt: string | null;
+    images: Array<{
+      mediaId: number;
+      altText: string;
+      description: string;
+      displayOrder: number;
+      focalX: number;
+      focalY: number;
+      url: string;
+    }>;
+    fallbackImages: Array<{
+      mediaId: number;
+      altText: string;
+      description: string;
+      displayOrder: number;
+      focalX: number;
+      focalY: number;
+      url: string;
+    }>;
+  };
 }
 
 export interface PublicImpactSummary {
