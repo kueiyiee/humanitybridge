@@ -474,6 +474,20 @@ async function runTests() {
     assert.equal(publishedCms.data.status, 'PUBLISHED');
     assert.equal(publishedCms.data.body.content.length, 1);
 
+    const publicCmsFeedResponse = await fetch(`${baseUrl}/api/v1/cms-content?limit=50`);
+    assert.equal(publicCmsFeedResponse.status, 200, 'The homepage public CMS feed must be available without authentication');
+    const publicCmsFeed = (await publicCmsFeedResponse.json()) as {
+      data: Array<{ slug: string; status: string; type: string }>;
+    };
+    assert.ok(
+      publicCmsFeed.data.some((item) => item.slug === cmsDraft.data.slug && item.status === 'PUBLISHED'),
+      'Published CMS content must appear in the unified public feed',
+    );
+    assert.ok(
+      !publicCmsFeed.data.some((item) => item.slug === cmsDraft.data.slug && item.status !== 'PUBLISHED'),
+      'The unified public feed must never expose unpublished CMS records',
+    );
+
     const blankEditorDraftResponse = await fetch(`${baseUrl}/api/v1/admin/documents/editor/drafts`, {
       method: 'POST',
       headers: editorHeaders,
