@@ -132,6 +132,23 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">
           Create, review, manage and publish HumanityBridge SS content from one workspace.
         </p>
+        <ol aria-label="Publishing workflow" className="mt-5 grid gap-2 sm:grid-cols-4">
+          {[
+            { step: '01', label: 'Create draft', detail: 'Save and edit privately' },
+            { step: '02', label: 'Submit for review', detail: 'Send to an authorised reviewer' },
+            { step: '03', label: 'Approve', detail: 'Record an accountable decision' },
+            { step: '04', label: 'Publish', detail: 'Make approved content public' },
+          ].map((item) => (
+            <li key={item.step} className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-[#071324]">
+              <span className="text-[10px] font-bold tracking-[0.14em] text-cyan-800 dark:text-cyan-300">{item.step}</span>
+              <span className="mt-1 block text-sm font-semibold text-slate-900 dark:text-white">{item.label}</span>
+              <span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">{item.detail}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-3 text-xs leading-5 text-slate-500 dark:text-slate-400">
+          Approval and publication are separate actions. A saved draft or approved item is not public until an authorised publisher completes publication. Every decision is subject to server-side permissions and recorded in the audit history.
+        </p>
         <div className="mt-5 max-w-2xl">
           <label htmlFor="publishing-category" className="space-y-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
             Choose what you want to publish
