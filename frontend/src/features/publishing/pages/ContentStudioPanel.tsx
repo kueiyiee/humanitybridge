@@ -253,6 +253,7 @@ export function ContentStudioPanel({
   });
   const [body, setBody] = useState<JSONContent>(EMPTY_BODY);
   const [feedback, setFeedback] = useState('');
+  const [isPublishing, setIsPublishing] = useState(false);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -373,37 +374,58 @@ export function ContentStudioPanel({
   });
 
   async function saveAndPublish() {
+    if (isPublishing) return;
     if (!editor || editor.isDestroyed) {
-      setFeedback('The rich-text editor is not ready.');
+      setFeedback('The editor is still loading. Please try again in a moment.');
       return;
     }
-    const text = editor.getText().trim();
-    if (!text) {
-      setFeedback('Add text before publishing.');
+    if (!form.title.trim()) {
+      setFeedback('Add a title before publishing.');
       return;
     }
+    if (!editor.getText().trim()) {
+      setFeedback('Add the publication text before publishing.');
+      return;
+    }
+    if (!window.confirm(`Publish “${form.title.trim()}” now? It will become visible on the public website.`)) return;
+
+    setIsPublishing(true);
+    setFeedback('Saving your publication…');
     const payload = {
       ...form,
+      title: form.title.trim(),
       tags: form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
       scheduledAt: form.scheduledAt ? new Date(form.scheduledAt).toISOString() : null,
       expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : null,
       body: editor.getJSON(),
     };
+    let savedRecord: CmsRecord | null = null;
     try {
       const saved = await apiRequest<CmsRecord>(selectedId ? `${basePath}/${selectedId}` : basePath, {
         method: selectedId ? 'PUT' : 'POST',
         body: JSON.stringify(payload),
       });
-      const recordId = saved.data.id;
-      const published = await apiRequest<CmsRecord>(`${basePath}/${recordId}/status`, {
+      savedRecord = saved.data;
+      if (!savedRecord?.id) throw new Error('The draft was saved but its record identifier was not returned. Refresh the queue before trying again.');
+      // Retain the saved ID before publishing so a failed second request cannot create duplicate drafts.
+      setSelectedId(savedRecord.id);
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
+      setFeedback(`Draft saved (${savedRecord.publicationReference || 'reference pending'}). Publishing…`);
+
+      const published = await apiRequest<{ id: number; status: CmsContentStatus }>(`${basePath}/${savedRecord.id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: 'PUBLISHED', notes: 'Published directly from the Unified Publishing Centre.' }),
+        body: JSON.stringify({ status: 'PUBLISHED', notes: 'Immediate publication authorised from the Unified Publishing Centre.' }),
       });
-      setSelectedId(recordId);
-      setFeedback(`Publication successful. Reference Number: ${saved.data.publicationReference || 'Pending allocation'} · Status: ${published.data.status}`);
+      setFeedback(`Published successfully · ${savedRecord.publicationReference || `Record ${savedRecord.id}`} · ${published.data.status}.`);
       await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
     } catch (publishError) {
-      setFeedback(messageOf(publishError));
+      const reason = messageOf(publishError);
+      setFeedback(savedRecord
+        ? `Your draft ${savedRecord.publicationReference || `#${savedRecord.id}`} was saved, but it was not published. ${reason} Select the saved item in the queue and try Publish Now again after resolving the issue.`
+        : reason);
+      await queryClient.invalidateQueries({ queryKey: [listQueryPrefix] });
+    } finally {
+      setIsPublishing(false);
     }
   }
 
@@ -533,8 +555,8 @@ export function ContentStudioPanel({
             </label>
           </div>
           <label className="mt-4 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Title (optional)
-            <input className={controlClass} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={200} />
+            Title
+            <input className={controlClass} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={200} required aria-required="true" />
           </label>
           <label className="mt-4 block space-y-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
             Subtitle (optional)
@@ -608,9 +630,9 @@ export function ContentStudioPanel({
           </details>
 
           <div className="mt-5 flex flex-wrap gap-2">
-            <button type="button" className={buttonClass} disabled={createOrUpdate.isPending} onClick={() => createOrUpdate.mutate(false)}><Save className="h-4 w-4" /> Save Draft</button>
-            <button type="button" className={buttonClass} onClick={() => setPreviewOpen(true)}><Eye className="h-4 w-4" /> Preview</button>
-            {!coordinator && canPublish && <button type="button" className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending} onClick={() => void saveAndPublish()}><Send className="h-4 w-4" /> Publish Now</button>}
+            <button type="button" className={buttonClass} disabled={createOrUpdate.isPending || isPublishing} onClick={() => createOrUpdate.mutate(false)}><Save className="h-4 w-4" /> Save Draft</button>
+            <button type="button" className={buttonClass} disabled={isPublishing} onClick={() => setPreviewOpen(true)}><Eye className="h-4 w-4" /> Preview</button>
+            {!coordinator && canPublish && <button type="button" aria-busy={isPublishing} className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || isPublishing} onClick={() => void saveAndPublish()}>{isPublishing ? 'Publishing…' : <><Send className="h-4 w-4" /> Publish Now</>}</button>}
             {coordinator && <button type="button" className={`${buttonClass} border-slate-800 bg-slate-900 text-white hover:bg-slate-700 dark:border-white/20 dark:bg-white dark:text-slate-900`} disabled={createOrUpdate.isPending || !form.title.trim()} onClick={() => createOrUpdate.mutate(true)}><Send className="h-4 w-4" /> Submit for review</button>}
           </div>
         </section>
