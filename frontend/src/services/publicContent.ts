@@ -3,7 +3,10 @@ import type { CampaignCurrency } from '../../../packages/shared/types/index';
 import type { PublicSiteContent } from '../../../packages/shared/contracts/siteContent';
 
 export type PublicSiteContentResponse = PublicSiteContent & {
-  hero: PublicSiteContent['hero'] & { imageUrl: string | null };
+  hero: PublicSiteContent['hero'] & {
+    imageUrl: string | null;
+    backgroundImages: Array<{ id: number; url: string; altText: string }>;
+  };
   updatedAt: string;
 };
 
