@@ -1816,6 +1816,7 @@ export function AdminCampaignsPanel() {
   const [assignmentByCampaign, setAssignmentByCampaign] = useState<Record<number, string>>({});
   const [assignmentReasonByCampaign, setAssignmentReasonByCampaign] = useState<Record<number, string>>({});
   const [reviewNotesByReport, setReviewNotesByReport] = useState<Record<number, string>>({});
+  const [reviewNotesByCampaign, setReviewNotesByCampaign] = useState<Record<number, string>>({});
   const [completionReasonByCampaign, setCompletionReasonByCampaign] = useState<Record<number, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -2115,9 +2116,15 @@ export function AdminCampaignsPanel() {
         body: JSON.stringify({ status, ...extra }),
       });
       setMessage(response.message);
+      if (status === 'APPROVED' || status === 'DRAFT') {
+        setReviewNotesByCampaign((current) => ({ ...current, [campaignId]: '' }));
+      }
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['admin-campaigns'] }),
         qc.invalidateQueries({ queryKey: ['admin-campaign-impact', campaignId] }),
+        qc.invalidateQueries({ queryKey: ['public-campaigns'] }),
+        qc.invalidateQueries({ queryKey: ['public-campaign-detail'] }),
+        qc.invalidateQueries({ queryKey: ['admin-dashboard'] }),
       ]);
     } catch (actionError) {
       setErrorMessage(actionError instanceof Error ? actionError.message : 'Campaign action could not be completed.');
@@ -2496,12 +2503,28 @@ export function AdminCampaignsPanel() {
                           {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => editCampaignDraft(campaign)} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Edit draft</button>}
                           {canManageCampaigns && campaign.status === 'DRAFT' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'PENDING_APPROVAL')} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Submit for approval</button>}
                           {canApproveCampaigns && campaign.status === 'PENDING_APPROVAL' && campaign.reviewerId === user?.id && <>
-                            <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'APPROVED', { reviewNotes: 'Approved by the assigned campaign reviewer.' })} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Approve</button>
-                            <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'DRAFT', { reviewNotes: 'Returned for revision by the assigned reviewer.' })} className="text-xs font-semibold text-amber-700 disabled:opacity-50 dark:text-amber-300">Request revision</button>
+                            <label className="w-full text-xs font-medium text-slate-600 dark:text-slate-300">Independent review notes (minimum 10 characters)
+                              <textarea rows={2} value={reviewNotesByCampaign[campaign.id] || ''}
+                                onChange={(event) => setReviewNotesByCampaign((current) => ({ ...current, [campaign.id]: event.target.value }))}
+                                placeholder="Record the review decision and any required changes"
+                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-[#071324]" />
+                            </label>
+                            <button type="button" disabled={busyId === campaign.id || (reviewNotesByCampaign[campaign.id] || '').trim().length < 10}
+                              onClick={() => window.confirm(`Approve “${campaign.title}” for publication?`) && void campaignAction(campaign.id, 'APPROVED', { reviewNotes: (reviewNotesByCampaign[campaign.id] || '').trim() })}
+                              className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Approve campaign</button>
+                            <button type="button" disabled={busyId === campaign.id || (reviewNotesByCampaign[campaign.id] || '').trim().length < 10}
+                              onClick={() => window.confirm(`Return “${campaign.title}” to draft for revision?`) && void campaignAction(campaign.id, 'DRAFT', { reviewNotes: (reviewNotesByCampaign[campaign.id] || '').trim() })}
+                              className="text-xs font-semibold text-amber-700 disabled:opacity-50 dark:text-amber-300">Request revision</button>
                           </>}
-                          {canPublishCampaigns && campaign.status === 'APPROVED' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'ACTIVE')} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Publish / schedule</button>}
+                          {canPublishCampaigns && campaign.status === 'APPROVED' && <>
+                            <button type="button" disabled={busyId === campaign.id}
+                              onClick={() => window.confirm(`Publish “${campaign.title}” to the public campaign listing? If its start or publication date is in the future, the system will schedule it automatically.`) && void campaignAction(campaign.id, 'ACTIVE')}
+                              className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Publish campaign</button>
+                            <p className="text-[11px] leading-4 text-slate-500">Future start dates are scheduled automatically.</p>
+                          </>}
                           {canManageCampaigns && campaign.status === 'ACTIVE' && <>
-                            <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'PAUSED')} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Pause</button>
+                            <a href={`/campaigns/${campaign.slug}`} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-[#123F69] underline dark:text-[#00BCEB]">View public campaign</a>
+                            <button type="button" disabled={busyId === campaign.id} onClick={() => window.confirm(`Pause public activity for “${campaign.title}”?`) && void campaignAction(campaign.id, 'PAUSED')} className="text-xs font-semibold text-[#123F69] disabled:opacity-50 dark:text-[#00BCEB]">Pause</button>
                             <input aria-label={`Completion rationale for ${campaign.title}`} value={completionReasonByCampaign[campaign.id] || ''}
                               onChange={(event) => setCompletionReasonByCampaign((current) => ({ ...current, [campaign.id]: event.target.value }))}
                               placeholder="Completion rationale (20+ chars)" className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-[#071324]" />
@@ -2510,7 +2533,7 @@ export function AdminCampaignsPanel() {
                               className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Complete campaign</button>
                             <button type="button" disabled={busyId === campaign.id} onClick={() => window.confirm(`Cancel "${campaign.title}"? This will stop public fundraising.`) && void campaignAction(campaign.id, 'CANCELLED')} className="text-xs font-semibold text-rose-700 disabled:opacity-50 dark:text-rose-300">Cancel</button>
                           </>}
-                          {canPublishCampaigns && campaign.status === 'PAUSED' && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'ACTIVE')} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Resume</button>}
+                          {canPublishCampaigns && campaign.status === 'PAUSED' && <button type="button" disabled={busyId === campaign.id} onClick={() => window.confirm(`Resume “${campaign.title}” on the public campaign listing?`) && void campaignAction(campaign.id, 'ACTIVE')} className="text-xs font-semibold text-emerald-700 disabled:opacity-50 dark:text-emerald-300">Resume campaign</button>}
                           {canManageCampaigns && campaign.status === 'SCHEDULED' && <button type="button" disabled={busyId === campaign.id} onClick={() => window.confirm(`Cancel the scheduled publication for "${campaign.title}"?`) && void campaignAction(campaign.id, 'CANCELLED')} className="text-xs font-semibold text-rose-700 disabled:opacity-50 dark:text-rose-300">Cancel schedule</button>}
                           {canManageCampaigns && ['COMPLETED', 'CANCELLED'].includes(campaign.status) && <button type="button" disabled={busyId === campaign.id} onClick={() => void campaignAction(campaign.id, 'ARCHIVED')} className="text-xs font-semibold text-slate-600 disabled:opacity-50 dark:text-slate-300">Archive</button>}
                           <button type="button" aria-expanded={selectedImpactCampaign === campaign.id} onClick={() => setSelectedImpactCampaign((current) => current === campaign.id ? null : campaign.id)} className="text-xs font-semibold text-[#123F69] dark:text-[#00BCEB]">
