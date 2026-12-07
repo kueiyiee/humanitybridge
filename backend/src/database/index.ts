@@ -7,10 +7,15 @@ import mysql from 'mysql2/promise';
 import * as sqliteSchema from './schemas/sqlite/index';
 import * as mysqlSchema from './schemas/mysql/index';
 import { ensureSqliteSchema } from './bootstrapSqlite';
+import { assertIsolatedTestDatabaseConfig } from './testSafety';
 
 export type DbDialect = 'mysql' | 'sqlite';
 
 const mysqlUrl = process.env.DATABASE_URL?.startsWith('mysql://') ? process.env.DATABASE_URL : '';
+
+if (process.env.NODE_ENV === 'test') {
+  assertIsolatedTestDatabaseConfig();
+}
 
 if (process.env.NODE_ENV === 'production' && (!mysqlUrl || process.env.USE_MYSQL !== 'true')) {
   throw new Error('Production database configuration is invalid: MySQL is required.');

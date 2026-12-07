@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { eq } from 'drizzle-orm';
 import { DEFAULT_PUBLIC_SITE_CONTENT, publicSiteContentSchema, type PublicSiteContent } from '../packages/shared/contracts/siteContent';
@@ -48,9 +50,9 @@ async function runSiteContentIntegration() {
   process.env.CSRF_SECRET = 'site-content-test-csrf-secret-000000000000';
   process.env.SIGNED_URL_SECRET = 'site-content-test-signed-url-secret-000000000000';
   process.env.MFA_ENCRYPTION_KEY = '1'.repeat(64);
-  process.env.ADMIN_BOOTSTRAP_EMAIL = 'admin@humanitybridge.org';
-  process.env.ADMIN_BOOTSTRAP_PASSWORD = 'BridgeAdmin#2026';
-  process.env.SEED_COORDINATOR_PASSWORD = 'Coordinator#2026';
+  process.env.ADMIN_BOOTSTRAP_EMAIL = 'site-content-admin@humanitybridge.test';
+  process.env.ADMIN_BOOTSTRAP_PASSWORD = `SiteContent#${randomBytes(32).toString('hex')}`;
+  process.env.SEED_COORDINATOR_PASSWORD = `SiteCoordinator#${randomBytes(32).toString('hex')}`;
 
   const [{ createApiApp }, { seedIfEmpty }, { closeDb, db, schema }] = await Promise.all([
     import('../backend/src/app/app'),
@@ -88,6 +90,28 @@ async function runSiteContentIntegration() {
       body: JSON.stringify({}),
     });
     assert.equal(unauthorisedSave.status, 401);
+
+    const coordinatorLogin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'nyamal.gatluak@humanitybridge.org',
+        password: process.env.SEED_COORDINATOR_PASSWORD,
+      }),
+    });
+    assert.equal(coordinatorLogin.status, 200);
+    const coordinatorCookies = new CookieJar();
+    coordinatorCookies.capture(coordinatorLogin);
+    const coordinatorSave = await fetch(`${baseUrl}/api/v1/admin/site-content`, {
+      method: 'PUT',
+      headers: {
+        Cookie: coordinatorCookies.header(),
+        'X-CSRF-Token': coordinatorCookies.csrf(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(coordinatorSave.status, 403, 'Only authorised administrators can change homepage hero media.');
 
     const initialResponse = await fetch(`${baseUrl}/api/v1/public/overview`);
     assert.equal(initialResponse.status, 200);
@@ -127,6 +151,16 @@ async function runSiteContentIntegration() {
     };
 
     const firstImage = await uploadImage('homepage-first.png');
+    const [persistedFirstImage] = await db.select({
+      storageScope: schema.mediaFiles.storageScope,
+      mimeType: schema.mediaFiles.mimeType,
+      altText: schema.mediaFiles.altText,
+    }).from(schema.mediaFiles).where(eq(schema.mediaFiles.id, firstImage.data.id)).limit(1);
+    assert.deepEqual(persistedFirstImage, {
+      storageScope: 'PUBLIC_SITE',
+      mimeType: 'image/png',
+      altText: 'Community members planning a local response together',
+    });
     const firstContent = {
       ...contentResult.data.content,
       hero: {
@@ -196,6 +230,16 @@ async function runSiteContentIntegration() {
     assert.equal(protectedDelete.status, 409, 'Referenced homepage media must not be deleted');
 
     const secondImage = await uploadImage('homepage-second.png');
+    const [persistedSecondImage] = await db.select({
+      storageScope: schema.mediaFiles.storageScope,
+      mimeType: schema.mediaFiles.mimeType,
+      altText: schema.mediaFiles.altText,
+    }).from(schema.mediaFiles).where(eq(schema.mediaFiles.id, secondImage.data.id)).limit(1);
+    assert.deepEqual(persistedSecondImage, {
+      storageScope: 'PUBLIC_SITE',
+      mimeType: 'image/png',
+      altText: 'Community members planning a local response together',
+    });
     const secondContent = {
       ...firstContent,
       hero: { ...firstContent.hero, imageMediaId: secondImage.data.id },
@@ -217,9 +261,12 @@ async function runSiteContentIntegration() {
       headers: { Cookie: adminCookies.header() },
     });
     const refreshedLibrary = await refreshedLibraryResponse.json() as {
-      data: Array<{ id: number; usageCount: number }>;
+      data: Array<{ id: number; usageCount: number; usedInSite: boolean }>;
     };
     assert.equal(refreshedLibrary.data.find((image) => image.id === firstImage.data.id)?.usageCount, 0);
+    assert.equal(refreshedLibrary.data.find((image) => image.id === firstImage.data.id)?.usedInSite, false);
+    assert.equal(refreshedLibrary.data.find((image) => image.id === secondImage.data.id)?.usedInSite, true,
+      'The currently selected image is the active homepage hero image.');
 
     const removeOldImage = await fetch(`${baseUrl}/api/v1/media/library/${firstImage.data.id}`, {
       method: 'DELETE',
@@ -227,11 +274,29 @@ async function runSiteContentIntegration() {
     });
     assert.equal(removeOldImage.status, 200, 'Unreferenced homepage media may be deleted safely');
     assert.equal((await fetch(new URL(secondImage.data.publicUrl, baseUrl))).status, 200);
-  } finally {
+
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
     });
     await closeDb();
+    const restartCheck = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'tests/fixtures/site-content-restart-check.ts'],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, EXPECTED_HERO_IMAGE_ID: String(secondImage.data.id) },
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(restartCheck.status, 0, `Homepage media did not survive process restart:\n${restartCheck.stderr}`);
+    assert.match(restartCheck.stdout, /SITE_CONTENT_PROCESS_RESTART_CHECK_PASSED/);
+  } finally {
+    if (server.listening) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+    await closeDb().catch(() => undefined);
     await fs.rm(testDirectory, { recursive: true, force: true });
   }
 }

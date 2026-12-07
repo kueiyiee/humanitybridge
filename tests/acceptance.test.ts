@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createApiApp } from '../backend/src/app/app';
-import { seedIfEmpty } from '../backend/src/database/seeds/seed';
-import { env } from '../backend/src/config/env';
-import { closeDb } from '../backend/src/database/index';
-import { db, schema } from '../backend/src/database/index';
-import { eq } from 'drizzle-orm';
-import { invalidateImpactSummaryCache } from '../backend/src/services/impactReporting';
+import { count, eq } from 'drizzle-orm';
+import { assertIsolatedTestDatabaseConfig } from '../backend/src/database/testSafety';
 
 class CookieJar {
   private cookies = new Map<string, string>();
@@ -36,7 +31,29 @@ class CookieJar {
 }
 
 async function runTests() {
+  assertIsolatedTestDatabaseConfig();
+  assert.ok(process.env.ADMIN_BOOTSTRAP_EMAIL, 'An isolated test administrator email is required.');
+  assert.ok(process.env.ADMIN_BOOTSTRAP_PASSWORD, 'An isolated test administrator password is required.');
+  assert.ok(process.env.SEED_COORDINATOR_PASSWORD, 'An isolated test coordinator password is required.');
+
+  const [
+    { createApiApp },
+    { seedIfEmpty },
+    { closeDb, db, schema },
+    { invalidateImpactSummaryCache },
+  ] = await Promise.all([
+    import('../backend/src/app/app'),
+    import('../backend/src/database/seeds/seed'),
+    import('../backend/src/database/index'),
+    import('../backend/src/services/impactReporting'),
+  ]);
+
   await seedIfEmpty();
+  const [{ value: seededUserCount }] = await db.select({ value: count() }).from(schema.users);
+  const repeatedSeed = await seedIfEmpty();
+  const [{ value: repeatedUserCount }] = await db.select({ value: count() }).from(schema.users);
+  assert.equal(repeatedSeed.seeded, false, 'Repeating an isolated seed must not create another administrator or sample data.');
+  assert.equal(Number(repeatedUserCount), Number(seededUserCount));
   const app = createApiApp();
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -136,7 +153,7 @@ async function runTests() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'nyamal.gatluak@humanitybridge.org',
-        password: process.env.COORDINATOR_TEST_PASSWORD || 'Coordinator#2026',
+        password: process.env.COORDINATOR_TEST_PASSWORD || process.env.SEED_COORDINATOR_PASSWORD,
       }),
     });
     assert.equal(coordLoginRes.status, 200);
@@ -217,8 +234,8 @@ async function runTests() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: process.env.ADMIN_BOOTSTRAP_EMAIL || 'admin@humanitybridge.org',
-        password: process.env.ADMIN_BOOTSTRAP_PASSWORD || 'BridgeAdmin#2026',
+        email: process.env.ADMIN_BOOTSTRAP_EMAIL,
+        password: process.env.ADMIN_BOOTSTRAP_PASSWORD,
       }),
     });
     assert.equal(adminLoginRes.status, 200);
@@ -1773,12 +1790,14 @@ async function runTests() {
 
     console.log('ALL CRITICAL ACCEPTANCE, WORKFLOW, AND SECURITY TESTS PASSED');
   } finally {
-    server.close();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
     await closeDb();
   }
 }
 
 runTests().catch((err) => {
   console.error('Acceptance test failed:', err);
-  process.exit(1);
+  process.exitCode = 1;
 });
