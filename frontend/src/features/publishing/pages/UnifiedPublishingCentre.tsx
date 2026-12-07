@@ -12,13 +12,17 @@ const AdminCampaignsPanel = lazy(() =>
 const AdminStoriesPanel = lazy(() =>
   import('../../administration/pages/AdminOperationsPanels').then((module) => ({ default: module.AdminStoriesPanel })),
 );
+const HeroBackgroundMediaPanel = lazy(() =>
+  import('./HeroBackgroundMediaPanel').then((module) => ({ default: module.HeroBackgroundMediaPanel })),
+);
 
 export type PublishingCategoryId =
   | 'general-post'
   | 'news-announcement'
   | 'story'
   | 'campaigns'
-  | 'community-update';
+  | 'community-update'
+  | 'hero-background';
 
 interface PublishingCategory {
   id: PublishingCategoryId;
@@ -32,6 +36,7 @@ export const PUBLISHING_CATEGORIES: PublishingCategory[] = [
   { id: 'story', label: 'Story', permissions: ['admin:stories:moderate'] },
   { id: 'campaigns', label: 'Campaigns', permissions: ['admin:campaigns:manage'] },
   { id: 'community-update', label: 'Community Update', permissions: ['admin:news:manage'] },
+  { id: 'hero-background', label: 'Hero Background Media', permissions: ['admin:settings:manage'] },
 ];
 
 export const PUBLISHING_NAV_PERMISSIONS = Array.from(
@@ -118,6 +123,12 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
         return contentStudio(['NEWS_ANNOUNCEMENT', 'ANNOUNCEMENT']);
       case 'community-update':
         return contentStudio(['COMMUNITY_UPDATE']);
+      case 'hero-background':
+        return (
+          <Suspense fallback={<div role="status" className="rounded-xl border p-6 text-sm">Loading hero media manager…</div>}>
+            <HeroBackgroundMediaPanel />
+          </Suspense>
+        );
     }
   };
 
@@ -151,7 +162,7 @@ export function UnifiedPublishingCentre({ request }: UnifiedPublishingCentreProp
         </p>
         <div className="mt-5 max-w-2xl">
           <label htmlFor="publishing-category" className="space-y-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
-            Choose what you want to publish
+            Choose what you want to publish or manage
             <select
               id="publishing-category"
               className={selectClass}

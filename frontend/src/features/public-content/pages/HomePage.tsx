@@ -189,6 +189,26 @@ export function HomePage() {
     <div className="hb-home">
       {(overviewLoading || overviewError || siteContent) && (
       <section className="hb-home-hero overflow-hidden">
+        {siteContent?.hero.backgroundImages?.length ? (
+          <>
+            <div className="hb-home-hero-media" aria-hidden="true">
+              {siteContent.hero.backgroundImages.slice(0, 6).map((image, index) => (
+                <img
+                  key={image.id}
+                  src={image.url}
+                  alt=""
+                  loading={index === 0 ? 'eager' : 'lazy'}
+                  className="hb-home-hero-slide"
+                  style={{
+                    animationDelay: `${index * -8}s`,
+                    animationDuration: `${Math.min(siteContent.hero.backgroundImages.length, 6) * 8}s`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="hb-home-hero-shade" aria-hidden="true" />
+          </>
+        ) : null}
         <div className="hb-home-hero-inner mx-auto flex max-w-7xl flex-col px-5 sm:px-8 lg:px-10">
           {overviewLoading ? (
             <div className="grid gap-4" aria-label="Loading homepage content" aria-busy="true">

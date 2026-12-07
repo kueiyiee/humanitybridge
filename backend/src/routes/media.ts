@@ -338,7 +338,7 @@ router.get(
         if (!publicCampaign[0]) throw new AppError(404, 'Campaign image is not approved for public publication');
       } else if (media.storageScope === 'PUBLIC_SITE') {
         const content = await getPublicSiteContent();
-        if (!content || content.hero.imageMediaId !== media.id) {
+        if (!content || (content.hero.imageMediaId !== media.id && !content.hero.backgroundMediaIds.includes(media.id))) {
           throw new AppError(404, 'Website image is not currently approved for public publication');
         }
       } else {
@@ -483,7 +483,8 @@ router.get(
           Boolean(content.bodyJson?.includes(`/api/v1/media/public/${file.safeFilename}`)) ||
           Boolean(content.attachmentsJson?.includes(`/api/v1/media/public/${file.safeFilename}`)),
         );
-        const usedInSite = siteContent?.hero.imageMediaId === file.id;
+        const usedInSite = siteContent?.hero.imageMediaId === file.id ||
+          siteContent?.hero.backgroundMediaIds.includes(file.id) === true;
         return {
           ...file,
           publicUrl: `/api/v1/media/public/${file.safeFilename}`,
@@ -557,7 +558,8 @@ router.delete(
       storyGallery.length ||
       campaignReference.length ||
       contentReference.length ||
-      siteContent?.hero.imageMediaId === file.id
+      siteContent?.hero.imageMediaId === file.id ||
+      siteContent?.hero.backgroundMediaIds.includes(file.id)
     ) {
       throw new AppError(409, 'This image is still referenced by content. Replace or remove those references before deleting it.');
     }
