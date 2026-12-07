@@ -21,7 +21,7 @@ import {
 } from '../../../services/publicContent';
 import { ResilientImage } from '../../../components/ResilientImage';
 import { MotionReveal } from '../../../components/motion/MotionPrimitives';
-import type { CampaignCurrency } from '../../../../../packages/shared/types/index';
+import { CMS_CONTENT_SECTIONS, type CampaignCurrency, type CmsContentType } from '../../../../../packages/shared/types/index';
 
 interface PublicCase {
   id: number;
@@ -39,6 +39,7 @@ interface PublicCase {
 
 interface PublicAnnouncement {
   id: number;
+  type: CmsContentType;
   slug: string;
   title: string;
   summary: string;
@@ -165,18 +166,14 @@ export function HomePage() {
   } = useQuery({
     queryKey: ['homepage-public-announcements'],
     queryFn: async () => {
-      const [news, legacyAnnouncements] = await Promise.all([
-        apiRequest<PublicAnnouncementRecord[]>('/cms-content/NEWS_ANNOUNCEMENT?limit=3'),
-        apiRequest<PublicAnnouncementRecord[]>('/cms-content/ANNOUNCEMENT?limit=3'),
-      ]);
-      return [
-        ...news.data.map((item) => ({ ...item, href: `/news/${item.slug}` })),
-        ...legacyAnnouncements.data.map((item) => ({ ...item, href: `/announcements/${item.slug}` })),
-      ]
-        .sort((left, right) => new Date(right.publishedAt || 0).getTime() - new Date(left.publishedAt || 0).getTime())
-        .slice(0, 3);
+      const published = await apiRequest<PublicAnnouncementRecord[]>('/cms-content?limit=6');
+      return published.data.map((item) => ({
+        ...item,
+        href: `/${CMS_CONTENT_SECTIONS[item.type].path}/${item.slug}`,
+      }));
     },
-    staleTime: 60_000,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 
   const overview = overviewResult?.data;
