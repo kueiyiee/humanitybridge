@@ -264,7 +264,7 @@ export function ContentStudioPanel({
   const coverInput = useRef<HTMLInputElement>(null);
   const canPublish = permissions.includes('admin:news:publish');
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey,
     queryFn: (): Promise<ApiResponse<CmsRecord[] | CmsListPayload>> => {
       if (coordinator) return apiRequest<CmsRecord[] | CmsListPayload>(basePath);
@@ -311,6 +311,7 @@ export function ContentStudioPanel({
 
   const createOrUpdate = useMutation({
     mutationFn: async (submitForReview: boolean) => {
+      if (!form.title.trim()) throw new Error('Add a title before saving this publication.');
       if (!editor || editor.isDestroyed) throw new Error('The rich-text editor is not ready.');
       const payload = {
         ...form,
@@ -653,7 +654,7 @@ export function ContentStudioPanel({
             <div className="mb-4 grid grid-cols-2 gap-2 xl:grid-cols-4" aria-label="Content status totals">{['PUBLISHED','DRAFT','PENDING_REVIEW','SCHEDULED','ARCHIVED'].map((status) => <button type="button" key={status} onClick={() => setListFilters((current) => ({ ...current, status, page: 1 }))} className="rounded-lg border border-slate-200 p-3 text-left dark:border-white/10"><span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">{status.replaceAll('_', ' ')}</span><span className="mt-1 block text-lg font-semibold tabular-nums">{(statusCounts[status] || 0).toLocaleString()}</span></button>)}</div>
           </>}
           {isLoading ? <p className="py-8 text-center text-sm text-slate-500">Loading content…</p> :
-            isError ? <p role="alert" className="py-8 text-center text-sm text-rose-600">{messageOf(error)}</p> :
+            isError ? <div role="alert" className="flex flex-col items-center gap-3 py-8 text-center text-sm text-rose-600"><p>{messageOf(error)}</p><button type="button" className={buttonClass} onClick={() => void refetch()}>Retry loading publications</button></div> :
               records.length === 0 ? <p className="rounded-lg bg-slate-50 px-4 py-8 text-center text-sm text-slate-500 dark:bg-white/5">No content has been created yet.</p> :
                 <ul className="space-y-3">
                   {records.map((record) => {
