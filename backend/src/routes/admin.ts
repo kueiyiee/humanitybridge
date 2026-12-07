@@ -4959,6 +4959,21 @@ router.put(
       throw new AppError(400, 'Remove the homepage image description when no image is selected.');
     }
 
+    const backgroundMediaIds = parsed.data.hero.backgroundMediaIds;
+    if (backgroundMediaIds.length) {
+      const backgroundMedia = await db.select({
+        id: schema.mediaFiles.id,
+        storageScope: schema.mediaFiles.storageScope,
+      }).from(schema.mediaFiles)
+        .where(inArray(schema.mediaFiles.id, backgroundMediaIds));
+      const approvedIds = new Set(backgroundMedia
+        .filter((item) => item.storageScope === 'PUBLIC_SITE')
+        .map((item) => item.id));
+      if (backgroundMediaIds.some((id) => !approvedIds.has(id))) {
+        throw new AppError(400, 'Every hero background image must exist in the approved website media library.');
+      }
+    }
+
     const ts = nowUtc();
     const settingValue = JSON.stringify(parsed.data);
     await db.transaction(async (tx) => {
@@ -4990,7 +5005,7 @@ router.put(
       action: 'ADMIN_PUBLIC_SITE_CONTENT_UPDATED',
       resourceType: 'system_settings',
       resourceId: PUBLIC_SITE_CONTENT_SETTING_KEY,
-      details: { heroImageMediaId: imageMediaId },
+      details: { heroImageMediaId: imageMediaId, heroBackgroundMediaIds: backgroundMediaIds },
       ipAddress: req.ip,
     });
 
