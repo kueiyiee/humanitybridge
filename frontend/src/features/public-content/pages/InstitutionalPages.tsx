@@ -213,45 +213,73 @@ export function HowItWorksPage() {
 }
 
 export function GetInvolvedPage() {
+  const pathways = [
+    {
+      number: '01',
+      title: 'Volunteer with us',
+      description: 'Offer your professional skills, local knowledge or time to support community-led programmes.',
+      detail: 'Open to individuals',
+      to: '/volunteer',
+      action: 'Start volunteer application',
+    },
+    {
+      number: '02',
+      title: 'Build a partnership',
+      description: 'Work with our team as an NGO, foundation, academic institution or responsible organisation.',
+      detail: 'For organisations',
+      to: '/partnerships',
+      action: 'Send a partnership enquiry',
+    },
+    {
+      number: '03',
+      title: 'Community coordination',
+      description: 'Share your interest in supporting local communities. Our coordination team will explain the vetting and authorisation process.',
+      detail: 'Expression of interest',
+      to: '/contact',
+      action: 'Contact the coordination desk',
+    },
+  ];
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-10">
-      <div className="max-w-2xl">
-        <h1 className="font-editorial text-4xl font-semibold text-[#0B1F3A] dark:text-white">
-          Get Involved
+    <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
+      <header className="relative overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white px-6 py-9 shadow-sm dark:border-slate-800 dark:bg-[#0D223D] sm:px-10 sm:py-12">
+        <div className="pointer-events-none absolute -right-16 -top-24 h-72 w-72 rounded-full bg-cyan-400/10 blur-3xl" aria-hidden="true" />
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-700 dark:text-cyan-300">HumanityBridge SS · Community pathways</p>
+        <h1 className="mt-3 max-w-3xl font-editorial text-4xl font-semibold tracking-tight text-[#0B1F3A] dark:text-white sm:text-5xl">
+          Get involved. Make a meaningful difference.
         </h1>
-        <p className="mt-3 text-base text-slate-600 dark:text-slate-300">
-          Join HumanityBridge SS as a contributor, community coordinator applicant, or organisational partner.
+        <p className="mt-4 max-w-2xl text-base leading-7 text-slate-600 dark:text-slate-300 sm:text-lg">
+          Choose how you would like to contribute. You can send an application or enquiry directly through our public website — no account is required.
         </p>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between">
-          <div>
-            <h2 className="font-editorial text-xl font-semibold">Organisational Partnerships</h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Collaborate with HumanityBridge SS as an NGO, foundation, medical mission, or academic institution.
-            </p>
-          </div>
-          <Link to="/partnerships" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#123F69] dark:text-[#00BCEB]">
-            <span>Submit Partnership Enquiry</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+        <div className="mt-6 flex flex-wrap items-center gap-3 text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-3 py-2 dark:border-slate-700">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" /> Public application pathways
+          </span>
+          <span className="rounded-full border border-slate-200 px-3 py-2 dark:border-slate-700">Reviewed by the coordination team</span>
         </div>
+      </header>
 
-        <div className="bg-white dark:bg-[#0D223D] border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between">
-          <div>
-            <h2 className="font-editorial text-xl font-semibold">Community Coordinator Portal</h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              Regional leaders can apply for an authorised coordinator account subject to administrative vetting.
-            </p>
-          </div>
-          <Link to="/login?tab=register" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[#123F69] dark:text-[#00BCEB]">
-            <span>Apply for Coordinator Access</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-      </div>
-    </div>
+      <section className="mt-8 grid gap-5 md:grid-cols-3" aria-label="Ways to get involved">
+        {pathways.map((pathway) => (
+          <article key={pathway.number} className="group flex min-h-[285px] flex-col rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition duration-200 hover:-translate-y-1 hover:border-cyan-400/70 hover:shadow-lg dark:border-slate-800 dark:bg-[#0D223D]">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs font-bold tracking-[0.16em] text-cyan-700 dark:text-cyan-300">{pathway.number} / PATHWAY</span>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-800 dark:text-slate-300">{pathway.detail}</span>
+            </div>
+            <h2 className="mt-7 font-editorial text-2xl font-semibold text-[#0B1F3A] dark:text-white">{pathway.title}</h2>
+            <p className="mt-3 flex-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{pathway.description}</p>
+            <Link to={pathway.to} className="mt-7 inline-flex min-h-11 items-center justify-between gap-3 border-t border-slate-200 pt-4 text-sm font-semibold text-[#123F69] transition-colors hover:text-cyan-700 dark:border-slate-700 dark:text-cyan-300 dark:hover:text-white">
+              <span>{pathway.action}</span>
+              <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
+            </Link>
+          </article>
+        ))}
+      </section>
+
+      <p className="mt-7 text-center text-xs leading-5 text-slate-500 dark:text-slate-400">
+        Applications and enquiries are reviewed by the relevant team. Coordinator access is granted only after identity, references and role suitability have been checked and authorised.
+      </p>
+    </main>
   );
 }
 
