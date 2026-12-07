@@ -39,6 +39,23 @@ async function runSiteContentIntegration() {
   assert.equal(parsedLegacyContent.footer.telephone, '', 'Existing saved content defaults the newly added telephone field');
   assert.equal(parsedLegacyContent.footer.website, '', 'Existing saved content defaults the newly added website field');
 
+  const twentyBackgroundImages = publicSiteContentSchema.safeParse({
+    ...DEFAULT_PUBLIC_SITE_CONTENT,
+    hero: {
+      ...DEFAULT_PUBLIC_SITE_CONTENT.hero,
+      backgroundMediaIds: Array.from({ length: 20 }, (_, index) => index + 1),
+    },
+  });
+  assert.equal(twentyBackgroundImages.success, true, 'The homepage supports a collection of up to twenty background images');
+  const twentyOneBackgroundImages = publicSiteContentSchema.safeParse({
+    ...DEFAULT_PUBLIC_SITE_CONTENT,
+    hero: {
+      ...DEFAULT_PUBLIC_SITE_CONTENT.hero,
+      backgroundMediaIds: Array.from({ length: 21 }, (_, index) => index + 1),
+    },
+  });
+  assert.equal(twentyOneBackgroundImages.success, false, 'The homepage rejects collections larger than twenty images');
+
   const testDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'humanitybridge-site-content-'));
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = '';
