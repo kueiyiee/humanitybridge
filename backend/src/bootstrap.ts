@@ -1,17 +1,14 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createServer, type Server } from 'node:http';
 import express from 'express';
 import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
-import { createServer as createViteServer } from 'vite';
-import { createApiApp } from './app/app';
+import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { env, validateEnvironment } from './config/env';
-import { checkDatabaseConnection, db, schema, nowUtc, toDatabaseTimestamp } from './database/index';
 import { logger } from './config/logger';
 import { CMS_CONTENT_SECTIONS, type CmsContentType } from '../../packages/shared/types/index';
-import { publicStorySafeguardingCondition } from './utils/storySafeguarding';
-import { getStoryPublicationBlockers } from './utils/storySafeguarding';
-import { writeAuditLog } from './services/auditService';
+import { inspectPort, listenOnPort, portConflictMessage } from './utils/serverPort';
 
 function escapeHtmlAttribute(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -23,23 +20,56 @@ function escapeHtmlAttribute(value: string): string {
   })[character] || character);
 }
 
-async function startServer() {
-  validateEnvironment();
-  await checkDatabaseConnection();
+export async function startServer(): Promise<void> {
+  let vite: ViteDevServer | null = null;
+  let server: Server | null = null;
+  let closeDatabase: (() => Promise<void>) | null = null;
+  const backgroundJobs: Array<ReturnType<typeof setInterval>> = [];
 
-  const app = createApiApp();
-  const distDir = path.resolve(process.cwd(), 'frontend/dist');
-  const vite = env.isProduction ? null : await createViteServer({
-    configFile: path.resolve(process.cwd(), 'frontend/vite.config.ts'),
-    root: path.resolve(process.cwd(), 'frontend'),
-    server: {
-      middlewareMode: true,
-      ws: process.env.DISABLE_HMR !== 'true'
-        ? { port: Number(process.env.VITE_HMR_PORT || 26000) }
-        : undefined,
-    },
-    appType: 'spa',
-  });
+  try {
+    validateEnvironment();
+    const portStatus = await inspectPort(env.port);
+    if (portStatus === 'humanitybridge') {
+      logger.info(`HumanityBridge SS is already running at http://localhost:${env.port}; reusing that instance.`);
+      return;
+    }
+    if (portStatus === 'occupied') throw new Error(portConflictMessage(env.port));
+
+    const [
+      { createApiApp },
+      database,
+      storySafeguarding,
+      { writeAuditLog },
+    ] = await Promise.all([
+      import('./app/app'),
+      import('./database/index'),
+      import('./utils/storySafeguarding'),
+      import('./services/auditService'),
+    ]);
+    const {
+      checkDatabaseConnection,
+      closeDb,
+      db,
+      schema,
+      nowUtc,
+      toDatabaseTimestamp,
+    } = database;
+    const { publicStorySafeguardingCondition, getStoryPublicationBlockers } = storySafeguarding;
+    closeDatabase = closeDb;
+
+    await checkDatabaseConnection();
+    const app = createApiApp();
+    server = createServer(app);
+    const distDir = path.resolve(process.cwd(), 'frontend/dist');
+    vite = env.isProduction ? null : await createViteServer({
+      configFile: path.resolve(process.cwd(), 'frontend/vite.config.ts'),
+      root: path.resolve(process.cwd(), 'frontend'),
+      server: {
+        middlewareMode: true,
+        ws: process.env.DISABLE_HMR === 'true' ? false : { server },
+      },
+      appType: 'spa',
+    });
 
   app.get('/sitemap.xml', async (_req, res) => {
     try {
@@ -166,15 +196,16 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
-    if (!vite) throw new Error('Vite development server was not initialized.');
-    app.use(vite.middlewares);
+    const viteServer = vite;
+    if (!viteServer) throw new Error('Vite development server was not initialized.');
+    app.use(viteServer.middlewares);
 
     app.use('*', async (req, res, next) => {
       if (req.originalUrl.startsWith('/api')) return next();
       try {
         const indexPath = path.resolve(process.cwd(), 'index.html');
         const template = fs.readFileSync(indexPath, 'utf-8');
-        const html = await vite.transformIndexHtml(req.originalUrl, template);
+        const html = await viteServer.transformIndexHtml(req.originalUrl, template);
         res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
       } catch (err) {
         next(err);
@@ -272,9 +303,6 @@ async function startServer() {
       });
     }
   };
-  await publishScheduledStories();
-  setInterval(() => { void publishScheduledStories(); }, 60_000).unref();
-
   const activateScheduledCampaigns = async () => {
     try {
       const now = nowUtc();
@@ -336,17 +364,104 @@ async function startServer() {
       });
     }
   };
-  await activateScheduledCampaigns();
-  setInterval(() => { void activateScheduledCampaigns(); }, 60_000).unref();
+    const listeningStatus = await listenOnPort(server, env.port);
+    if (listeningStatus === 'humanitybridge') {
+      logger.info(`HumanityBridge SS is already running at http://localhost:${env.port}; reusing that instance.`);
+      await vite?.close();
+      vite = null;
+      await closeDb();
+      return;
+    }
+    if (listeningStatus === 'occupied') throw new Error(portConflictMessage(env.port));
 
-  app.listen(env.port, '0.0.0.0', () => {
-    logger.info(`HumanityBridge SS full-stack platform running on http://0.0.0.0:${env.port}`);
-  });
+    logger.info(`HumanityBridge SS full-stack platform running at http://localhost:${env.port}`);
+    await publishScheduledStories();
+    await activateScheduledCampaigns();
+    const storyPublisherTimer = setInterval(() => { void publishScheduledStories(); }, 60_000);
+    storyPublisherTimer.unref();
+    backgroundJobs.push(storyPublisherTimer);
+    const campaignActivatorTimer = setInterval(() => { void activateScheduledCampaigns(); }, 60_000);
+    campaignActivatorTimer.unref();
+    backgroundJobs.push(campaignActivatorTimer);
+
+    let shutdownPromise: Promise<void> | null = null;
+    const shutdown = () => {
+      if (shutdownPromise) return shutdownPromise;
+      shutdownPromise = (async () => {
+        const shutdownErrors: unknown[] = [];
+        backgroundJobs.forEach(clearInterval);
+        try {
+          await vite?.close();
+        } catch (error) {
+          shutdownErrors.push(error);
+          logger.error('Vite shutdown failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        try {
+          if (server?.listening) {
+            await new Promise<void>((resolve, reject) => {
+              server!.close((error) => error ? reject(error) : resolve());
+            });
+          }
+        } catch (error) {
+          shutdownErrors.push(error);
+          logger.error('HTTP server shutdown failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        try {
+          await closeDb();
+        } catch (error) {
+          shutdownErrors.push(error);
+          logger.error('Database shutdown failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        if (shutdownErrors.length) throw new Error('One or more application resources did not shut down cleanly.');
+      })();
+      return shutdownPromise;
+    };
+    const onShutdownSignal = (signal: NodeJS.Signals) => {
+      logger.info(`Received ${signal}; shutting down HumanityBridge SS.`);
+      void shutdown().then(() => {
+        process.exitCode = 0;
+      }).catch((error: unknown) => {
+        logger.error('HumanityBridge SS shutdown failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        process.exitCode = 1;
+      });
+    };
+    process.once('SIGINT', () => onShutdownSignal('SIGINT'));
+    process.once('SIGTERM', () => onShutdownSignal('SIGTERM'));
+  } catch (error) {
+    backgroundJobs.forEach(clearInterval);
+    try {
+      await vite?.close();
+    } catch (cleanupError) {
+      logger.error('Vite cleanup after startup failure failed', {
+        error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+      });
+    }
+    try {
+      if (server?.listening) {
+        await new Promise<void>((resolve, reject) => {
+          server!.close((closeError) => closeError ? reject(closeError) : resolve());
+        });
+      }
+    } catch (cleanupError) {
+      logger.error('HTTP server cleanup after startup failure failed', {
+        error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+      });
+    }
+    try {
+      await closeDatabase?.();
+    } catch (cleanupError) {
+      logger.error('Database cleanup after startup failure failed', {
+        error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+      });
+    }
+    throw error;
+  }
 }
-
-startServer().catch((err) => {
-  logger.error('HumanityBridge SS startup failed', {
-    error: err instanceof Error ? err.message : String(err),
-  });
-  process.exit(1);
-});

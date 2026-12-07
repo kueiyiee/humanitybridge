@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { db, schema, nowUtc } from '../index';
+import { assertIsolatedTestDatabaseConfig } from '../testSafety';
 import { hashPasswordArgon2id, generateTotpSecret, encryptMfaSecret } from '../../utils/crypto';
 import {
   ALL_DASHBOARD_ROLES,
@@ -14,9 +15,7 @@ import {
 import { count, eq } from 'drizzle-orm';
 
 export async function seedIfEmpty() {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Demo seeding is disabled in production.');
-  }
+  assertIsolatedTestDatabaseConfig();
   const defaultStoryCategories = [
     { slug: 'community-resilience', name: 'Community Resilience', description: 'Stories of local leadership and shared recovery.' },
     { slug: 'health-dignity', name: 'Health & Dignity', description: 'Frontline maternal and primary healthcare initiatives.' },
@@ -71,14 +70,21 @@ export async function seedIfEmpty() {
     createdAt: ts,
   })));
 
+  const existingPermissions = await db.select({
+    roleCode: schema.permissions.roleCode,
+    permissionKey: schema.permissions.permissionKey,
+  }).from(schema.permissions);
+  const existingPermissionKeys = new Set(
+    existingPermissions.map(({ roleCode, permissionKey }) => `${roleCode}:${permissionKey}`),
+  );
   const permissionRows = Object.entries(ROLE_PERMISSIONS).flatMap(([roleCode, perms]) =>
     perms.map((permissionKey) => ({
       roleCode,
       permissionKey,
       description: `${roleCode} capability: ${permissionKey}`,
-    })),
+    })).filter(({ roleCode, permissionKey }) => !existingPermissionKeys.has(`${roleCode}:${permissionKey}`)),
   );
-  await db.insert(schema.permissions).values(permissionRows);
+  if (permissionRows.length) await db.insert(schema.permissions).values(permissionRows);
 
   // 2. Bootstrap Admin & Sample Community Coordinators (dev/initial seed)
   const adminEmail = (process.env.ADMIN_BOOTSTRAP_EMAIL?.trim() || 'Admin@humanitybridge.org').toLowerCase();
