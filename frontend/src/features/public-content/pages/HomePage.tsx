@@ -181,7 +181,6 @@ export function HomePage() {
 
   const overview = overviewResult?.data;
   const siteContent = overview?.siteContent;
-  const heroProofPoints = Array.isArray(siteContent?.hero?.proofPoints) ? siteContent.hero.proofPoints : [];
   const heroHeadlineLines = siteContent?.hero.headline.match(/^(.+?[.!?])\s+(.+)$/);
   const impact = impactResult?.data;
   const stories = overview?.featuredStories || [];
@@ -208,12 +207,6 @@ export function HomePage() {
           ) : siteContent ? (
             <>
               <div className="max-w-6xl">
-                <MotionReveal trigger="mount">
-                  <p className="hb-home-kicker inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.15em]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#00c5e8]" aria-hidden="true" />
-                    {siteContent.hero.eyebrow}
-                  </p>
-                </MotionReveal>
                 <MotionReveal trigger="mount" delay={0.06}>
                   <h1 className="hb-home-headline mt-6 font-editorial font-semibold">
                     {heroHeadlineLines ? (
@@ -245,17 +238,6 @@ export function HomePage() {
                     </Link>
                   </div>
                 </MotionReveal>
-                {heroProofPoints.length > 0 && (
-                  <div className="hb-home-proof-points mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium">
-                    {heroProofPoints.map((point, index) => (
-                      <span key={point} className="inline-flex items-center gap-1.5">
-                        {index === 0 && <BadgeCheck className="h-4 w-4 text-[#52745d]" aria-hidden="true" />}
-                        {index !== 0 && <span className="hb-home-proof-dot" aria-hidden="true" />}
-                        {point}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
 
             </>

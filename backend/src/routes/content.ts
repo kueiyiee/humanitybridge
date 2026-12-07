@@ -275,7 +275,7 @@ adminRoutes.patch(
       .where(and(eq(schema.cmsContent.id, id), isNull(schema.cmsContent.deletedAt))).limit(1);
     if (!existing) throw new AppError(404, 'Content record not found.');
     const allowed: Record<string, CmsContentStatus[]> = {
-      DRAFT: ['PENDING_REVIEW', 'PUBLISHED', 'ARCHIVED'],
+      DRAFT: ['PENDING_REVIEW', 'ARCHIVED'],
       PENDING_REVIEW: ['APPROVED', 'REJECTED', 'DRAFT'],
       APPROVED: ['PUBLISHED', 'SCHEDULED', 'ARCHIVED', 'DRAFT'],
       SCHEDULED: ['PUBLISHED', 'APPROVED', 'ARCHIVED'],

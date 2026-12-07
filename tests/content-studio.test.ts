@@ -126,6 +126,14 @@ async function runContentLifecycle() {
     });
     assert.equal(newsCreate.status, 201);
     const newsPayload = await newsCreate.json() as { data: { id: number; slug: string } };
+    const bypassApproval = await fetch(`${baseUrl}/admin/cms-content/${newsPayload.data.id}/status`, {
+      method: 'PATCH',
+      headers: mutationHeaders,
+      body: JSON.stringify({ status: 'PUBLISHED', notes: 'This must not bypass approval.' }),
+    });
+    assert.equal(bypassApproval.status, 409, 'Draft content must not be published before editorial approval.');
+    const privateBeforeApproval = await fetch(`${baseUrl}/cms-content/NEWS_ANNOUNCEMENT/${newsPayload.data.slug}`);
+    assert.equal(privateBeforeApproval.status, 404, 'Draft content must remain unavailable on public routes.');
     for (const [status, notes] of [['PENDING_REVIEW', ''], ['APPROVED', 'News editorial review approved.'], ['PUBLISHED', 'News approved for public release.']] as const) {
       const transitionResponse = await fetch(`${baseUrl}/admin/cms-content/${newsPayload.data.id}/status`, {
         method: 'PATCH', headers: mutationHeaders, body: JSON.stringify({ status, notes }),
