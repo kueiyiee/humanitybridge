@@ -338,7 +338,7 @@ router.get(
         if (!publicCampaign[0]) throw new AppError(404, 'Campaign image is not approved for public publication');
       } else if (media.storageScope === 'PUBLIC_SITE') {
         const content = await getPublicSiteContent();
-        if (!content || content.hero.imageMediaId !== media.id) {
+        if (!content || (content.hero.imageMediaId !== media.id && !content.hero.backgroundMediaIds.includes(media.id))) {
           throw new AppError(404, 'Website image is not currently approved for public publication');
         }
       } else {
