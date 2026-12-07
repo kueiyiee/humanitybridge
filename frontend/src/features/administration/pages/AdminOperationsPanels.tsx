@@ -742,13 +742,13 @@ function AdminStoryComposer({
     consentExpiresAt, media, story, qc]);
 
   return (
-    <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-[#0D223D]/90 p-5 sm:p-7 space-y-5">
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0D223D] sm:p-6 space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs uppercase tracking-[0.16em] text-slate-500">HumanityBridge SS Editorial</p>
           <h3 className="mt-1 font-editorial text-2xl font-semibold">{story ? 'Edit story' : 'Create a story'}</h3>
           <p className="mt-1 text-sm text-slate-500">
-            Drafts and submissions stay private until approved and published.
+            Stories stay private until approved and published.
           </p>
           <p className="mt-2 text-xs font-semibold text-slate-500" role="status">
             {saveStatus === 'Saved' ? 'All changes saved' : saveStatus === 'Saving' ? 'Saving changes…' : 'Unsaved changes'}
@@ -760,8 +760,8 @@ function AdminStoryComposer({
       </div>
       {error && <p role="alert" className="rounded-lg bg-rose-50 dark:bg-rose-950/30 p-3 text-sm text-rose-700 dark:text-rose-300">{error}</p>}
 
-      <fieldset className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5">
-        <legend className="px-2 font-semibold">1. Story information</legend>
+      <fieldset className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-[#071324]/45 sm:p-5">
+        <legend className="px-2 font-semibold">Story details</legend>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm font-medium sm:col-span-2">Story title <span className="text-rose-600">Required</span>
             <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} required
@@ -787,7 +787,7 @@ function AdminStoryComposer({
       </fieldset>
 
       <fieldset className="space-y-3 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5">
-        <legend className="px-2 font-semibold">2. Story content</legend>
+        <legend className="px-2 font-semibold">Story narrative</legend>
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <span className="mr-2 text-sm font-medium">Story editor</span>
           {[
@@ -820,7 +820,7 @@ function AdminStoryComposer({
       </fieldset>
 
       <fieldset className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5">
-        <legend className="px-2 font-semibold">3. Media library</legend>
+        <legend className="px-2 font-semibold">Media</legend>
         <p className="text-xs text-slate-500">Select approved media or upload an image. URL entry is not used in the composer.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm font-medium">Use image as
@@ -930,7 +930,7 @@ function AdminStoryComposer({
       </fieldset>
 
       <fieldset className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5">
-        <legend className="px-2 font-semibold">4. Location and categorisation</legend>
+        <legend className="px-2 font-semibold">Classification</legend>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm font-medium">Category <span className="text-rose-600">Required</span>
             <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required
@@ -977,7 +977,7 @@ function AdminStoryComposer({
       </fieldset>
 
       <fieldset className="space-y-4 rounded-xl border border-amber-300/70 bg-amber-50/50 p-4 dark:border-amber-900/60 dark:bg-amber-950/10 sm:p-5">
-        <legend className="px-2 font-semibold">5. Consent and safeguarding</legend>
+        <legend className="px-2 font-semibold">Consent & safeguarding</legend>
         <p className="text-sm text-slate-600 dark:text-slate-300">
           A checkbox is not proof of consent. A safeguarding reviewer must verify the private document and complete identity-protection checks before publication.
         </p>
@@ -1038,7 +1038,7 @@ function AdminStoryComposer({
       </fieldset>
 
       <fieldset className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-5">
-        <legend className="px-2 font-semibold">6. Editorial review and publication</legend>
+        <legend className="px-2 font-semibold">Editorial review</legend>
         <label className="block text-sm font-medium">Internal editorial notes <span className="text-slate-500">Optional · never public</span>
           <textarea value={internalEditorialNotes} onChange={(event) => setInternalEditorialNotes(event.target.value)}
             maxLength={4000} rows={3} placeholder="Private sourcing, safeguarding follow-up, or reviewer guidance"
@@ -1104,6 +1104,11 @@ export function AdminStoriesPanel() {
   });
 
   const moderateStory = async (id: number, decision: string) => {
+    if (decision === 'PUBLISHED') {
+      const storyTitle = data?.data?.find((item) => item.id === id)?.title || 'this story';
+      const confirmed = window.confirm(`Publish “${storyTitle}” now? It will become publicly visible. Only continue if editorial approval, consent verification and identity-protection checks are complete.`);
+      if (!confirmed) return;
+    }
     const editorialNotes = (notesById[id] || '').trim();
     if (editorialNotes.length < 8) {
       setFeedback('Enter at least 8 characters of story-specific editorial notes.');
@@ -1632,8 +1637,9 @@ export function AdminStoriesPanel() {
                       Schedule
                     </button>
                     <button type="button" disabled={submitDisabled} onClick={() => moderateStory(s.id, 'PUBLISHED')}
-                      className="rounded-lg bg-[#16865D] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                      Publish now
+                      aria-label={`Publish approved story: ${s.title}`}
+                      className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[#0B1F3A] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#123b5d] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#00BCEB] dark:text-[#071324] dark:hover:bg-cyan-300">
+                      Publish Now
                     </button>
                   </>
                 )}
